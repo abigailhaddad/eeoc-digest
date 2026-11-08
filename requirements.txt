@@ -1,0 +1,5 @@
+pypdf
+pdfminer.six
+pyarrow
+anthropic
+pydantic

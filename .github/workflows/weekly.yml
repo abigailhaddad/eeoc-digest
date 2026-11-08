@@ -1,0 +1,90 @@
+name: Weekly EEOC decisions digest
+
+# Mondays 12:00 UTC (7-8am Eastern): find the decisions posted since last week, count them,
+# read the top few with Claude Opus 5.5 (Message Batches, half price, capped at $3 per run),
+# verify and audit every quote, commit the digest, and open an issue so it arrives by email.
+
+on:
+  schedule:
+    - cron: "0 12 * * 1"
+  workflow_dispatch:
+    inputs:
+      cap:
+        description: "Max estimated cost in USD for this run"
+        default: "3"
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: weekly
+  cancel-in-progress: false
+
+jobs:
+  weekly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200   # the batch usually finishes in minutes; the poller gives up at 3 h
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      ANTHROPIC_WORKSPACE_ID: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install -r requirements.txt
+
+      - name: Count, pick, read, verify, write the digest
+        run: python src/digest.py --cap "${{ github.event.inputs.cap || '3' }}"
+
+      - name: Independent audit (second extraction of every quote; writes digests/proof/)
+        id: audit
+        continue-on-error: true   # the digest is still committed and sent; the run is marked failed below
+        run: |
+          d="digests/$(date -u +%F)"
+          [ -f "$d.json" ] && python src/audit.py "$d.json" --append-to "$d.md" || { [ ! -f "$d.json" ]; }
+
+      - name: Commit the digest and state
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add state/ digests/
+          git diff --cached --quiet || { git commit -m "Weekly digest $(date -u +%F)"; git push; }
+
+      - name: Open the digest as an issue (emails you)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          f="digests/$(date -u +%F).md"
+          [ -f "$f" ] || { echo "no digest written"; exit 1; }
+          if grep -q '^NOTHING NEW' "$f"; then echo "Nothing new this week; no issue opened."; exit 0; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main/$f"
+          # issue bodies max out at 65,536 characters; long weeks link to the full file
+          python - "$f" "$url" > body.md <<'EOF'
+          import sys
+          text, url = open(sys.argv[1], encoding="utf-8").read(), sys.argv[2]
+          limit = 60000
+          print(text if len(text) <= limit else text[:limit] + f"\n\n…truncated. Full digest: {url}")
+          EOF
+          gh issue create --title "EEOC decisions: $(date -u +%F)" --body-file body.md --assignee "${{ github.repository_owner }}"
+
+      - name: Fail the run if the audit could not confirm every quote
+        if: ${{ steps.audit.outcome == 'failure' }}
+        run: echo "Audit did not confirm every quote; see digests/proof/. The digest and issue were still published." && exit 1
+
+      # GitHub disables scheduled workflows in a public repo after 60 days with no commits.
+      # If the newest commit is 45+ days old, add an empty one on main so the schedule survives.
+      - name: Keepalive commit
+        if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        run: |
+          age=$(( ( $(date +%s) - $(git log -1 --format=%ct) ) / 86400 ))
+          echo "newest commit is $age days old"
+          if [ "$age" -ge 45 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "Keepalive: no commits in $age days"
+            git push
+          fi

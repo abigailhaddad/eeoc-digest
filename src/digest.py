@@ -1,0 +1,222 @@
+"""The weekly run: new decisions -> counts -> picks -> one Opus batch -> verify -> digest.
+
+  1. New = files first listed after the baseline and not yet digested (data.new_batch).
+  2. Counts come straight from the extracted fields (stats.py); no model involved.
+  3. Picks: a fixed rule on those fields, capped at --k (pick.py).
+  4. Fetch each pick's text, count tokens (free), refuse to submit above --cap.
+  5. One Message Batch (50% price): one read per pick.
+  6. Verify every quote against its document and page; compare the model's reading of
+     "was discrimination found" with the extracted field.
+  7. Write digests/<date>.md and .json; mark the files digested.
+
+The GitHub issue (email) is created by the workflow from the digest file.
+Usage: python src/digest.py [--k 8] [--cap 3] [--dry-run] [--no-read]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+import urllib.parse
+from datetime import date
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+
+from anthropic.types.message_create_params import MessageCreateParamsNonStreaming  # noqa: E402
+from anthropic.types.messages.batch_create_params import Request  # noqa: E402
+
+import data  # noqa: E402
+import pick as picker  # noqa: E402
+import read  # noqa: E402
+import stats as statsmod  # noqa: E402
+from text import decision_text  # noqa: E402
+from verify import check  # noqa: E402
+
+MODEL, EFFORT = "claude-opus-5-5", "high"
+EST_OUTPUT_PER_REQUEST = 4000
+DIGESTS = ROOT / "digests"
+
+
+def poll(client, batch_id: str, max_hours: float = 3.0):
+    deadline = time.time() + max_hours * 3600
+    while True:
+        b = client.messages.batches.retrieve(batch_id)
+        if b.processing_status == "ended":
+            return b
+        if time.time() > deadline:
+            raise TimeoutError(f"batch {batch_id} not finished after {max_hours} h")
+        print(f"  batch {b.processing_status}: {b.request_counts.processing} processing", flush=True)
+        time.sleep(60)
+
+
+def yesno(v) -> str:
+    return {True: "yes", False: "no"}.get(v, "unknown")
+
+
+def link(url: str) -> str:
+    return urllib.parse.quote(url, safe=":/%")
+
+
+def numbers_of(row: dict) -> str:
+    n = row.get("numbers")
+    return ", ".join(n) if isinstance(n, (list, tuple)) else (n or "")
+
+
+def disagreement(row: dict, reading: dict) -> str:
+    """Extraction vs the model's reading of the decision, on the one field both record."""
+    ext, got = row.get("discrimination_found"), reading["discrimination"]
+    if ext is True and got != "found":
+        return f"extracted field says discrimination was found; reading the decision says '{got}'"
+    if ext is False and got == "found":
+        return "extracted field says no discrimination was found; reading the decision says 'found'"
+    return ""
+
+
+def render(today, batch, st, picks, n_scoring, results, unread, capped, cost, k) -> str:
+    L = [f"# EEOC federal-sector decisions: {today}", ""]
+    firsts = sorted(data.day(r["first_seen"]) for r in batch["files"])
+    L.append(f"{len(batch['files'])} files posted since the last digest (first listed {firsts[0]}"
+             + (f" to {firsts[-1]}" if firsts[-1] != firsts[0] else "") + f"); {st['n']} have extracted fields.")
+    if batch["unextracted"]:
+        L.append(f"{len(batch['unextracted'])} more were listed but not yet processed by the extraction job, "
+                 "so they aren't counted below.")
+    L.append("Counts below come from fields a model extracted from each decision, not from a person. "
+             "The decisions summarized under \"Worth reading\" were read in full, and their quotes were checked "
+             "against the source by script.")
+    if st["lag_median"] is not None:
+        L.append(f"EEOC posts decisions long after issuing them: the median gap here is {st['lag_median']:.0f} days, "
+                 f"and {st['lag_over_year']} of {st['lag_known']} were decided more than a year before posting. "
+                 "This digest is about what was posted, not what was decided this week.")
+    L += ["", "## What was posted", ""]
+    L.append("- Agencies (" + str(st["n_agencies"]) + " in all): "
+             + ", ".join(f"{a} {c}" for a, c in st["agencies"]))
+    L.append("- Bases cited (a decision can cite several): " + ", ".join(f"{b} {c}" for b, c in st["bases"]))
+    for label, c, c_all in st["outcomes"]:
+        L.append(f"- {label[0].upper()}{label[1:]}: {c} of {st['n']} ({c / st['n']:.1%}); "
+                 f"across all {st['n_all']:,} decisions since 2025: {c_all / st['n_all']:.1%}")
+    L.append(f"- Telework came up in {st['telework']}")
+
+    if picks:
+        L += ["", "## Worth reading", "",
+              f"Picked by rule, not by the model: {picker.RULE}. {n_scoring} scored above zero; "
+              f"up to {k} are read in full.", ""]
+    for i, row in enumerate(picks, 1):
+        res = results.get(row["url"])
+        head = res["reading"]["headline"] if res else (row.get("file_name") or row["url"])
+        L += [f"### {i}. {head}", ""]
+        meta = [row.get("agency") or "agency not stated", f"decided {data.day(row.get('decision_date')) or 'date not stated'}",
+                f"posted {data.day(batch['listing_by_url'].get(row['url'], {}).get('posted_folder_date'))}"]
+        if numbers_of(row):
+            meta.append(f"no. {numbers_of(row)}")
+        L += [" · ".join(meta) + f" · [decision]({link(row['url'])})", ""]
+        if res:
+            r = res["reading"]
+            L += [r["what_happened"], "", f"Relief: {r['relief']}", ""]
+            for p, v in zip(r["points"], res["verification"]):
+                flag = "" if v["status"] == "ok" else f" ⚠️ quote {v['status'].replace('_', ' ')}"
+                quote = " ".join(p["quote"].split())   # a quote wrapped across PDF lines would break the blockquote
+                L += [f"- {p['point']} (p. {p['page']}){flag}", f"  > “{quote}”"]
+            if r["not_stated"]:
+                L += ["", "The decision doesn't say: " + "; ".join(x.strip().rstrip(".") for x in r["not_stated"]) + "."]
+            if d := disagreement(row, r):
+                L += ["", f"⚠️ {d}."]
+        L += ["", "Extracted fields: discrimination found: " + yesno(row.get("discrimination_found"))
+              + "; Commission changed result: " + yesno(row.get("commission_changed_result"))
+              + "; relief: " + yesno(row.get("complainant_got_relief")) + "."]
+        if row["url"] in unread:
+            L += ["", f"Not read: {unread[row['url']]}."]
+        L.append("")
+    if capped:
+        L += ["", f"**Not read this week:** {capped}"]
+    if n_scoring > len(picks):
+        L += ["", f"{n_scoring - len(picks)} more scored above zero and were not picked (the cap is {k})."]
+    L += ["", "---", f"Model: {MODEL} (batch, effort {EFFORT}). Cost this run: ${cost:.2f}."]
+    return "\n".join(L) + "\n"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--k", type=int, default=8, help="most decisions to read in full")
+    ap.add_argument("--cap", type=float, default=3.0, help="max estimated cost in USD")
+    ap.add_argument("--dry-run", action="store_true", help="count tokens and cost, submit nothing")
+    ap.add_argument("--no-read", action="store_true", help="counts and picks only; no model, nothing marked digested")
+    ap.add_argument("--no-mark", action="store_true", help="do not mark files digested (for test runs)")
+    args = ap.parse_args()
+
+    today = date.today().isoformat()
+    listing, decisions = data.load_remote()
+    state = data.load_state()
+    batch = data.new_batch(listing, decisions, state)
+    DIGESTS.mkdir(exist_ok=True)
+    out = DIGESTS / f"{today}.md"
+    if not batch["files"]:
+        out.write_text("NOTHING NEW: no files were listed since the last digest.\n", encoding="utf-8")
+        print("nothing new")
+        return 0
+
+    st = statsmod.summarize(batch["decisions"], decisions, batch["listing_by_url"])
+    picks, n_scoring = picker.pick(batch["decisions"], args.k)
+    print(f"{len(batch['files'])} new files, {st['n']} extracted; {n_scoring} score above zero, reading {len(picks)}")
+
+    texts, unread = {}, {}
+    if not args.no_read:
+        for row in picks:
+            try:
+                texts[row["url"]] = decision_text(row["url"])
+            except Exception as e:  # listed in the digest, never silently dropped
+                unread[row["url"]] = str(e)
+
+    results, capped, cost = {}, None, 0.0
+    if texts and not args.no_read:
+        client = read.make_client()
+        reqs = {f"read-{i}": (row, read.build_request(row, texts[row["url"]], MODEL, EFFORT))
+                for i, row in enumerate(r for r in picks if r["url"] in texts)}
+        n_in = sum(read.count_input_tokens(client, q) for _, q in reqs.values())
+        pin, pout = read.PRICES[MODEL]
+        est = (n_in * pin + len(reqs) * EST_OUTPUT_PER_REQUEST * pout) / 1e6 * 0.5
+        print(f"{len(reqs)} requests, {n_in:,} input tokens; estimated batch cost ${est:.2f} (cap ${args.cap:.2f})")
+        if est > args.cap:
+            capped = (f"the estimated cost (${est:.2f}) exceeded this run's ${args.cap:.2f} cap, so nothing was "
+                      "sent to the model. The picks are listed without summaries.")
+        if args.dry_run:
+            return 0
+        if not capped:
+            b = client.messages.batches.create(requests=[
+                Request(custom_id=cid, params=MessageCreateParamsNonStreaming(**q)) for cid, (_, q) in reqs.items()])
+            print("batch", b.id, flush=True)
+            poll(client, b.id)
+            for res in client.messages.batches.results(b.id):
+                row = reqs[res.custom_id][0]
+                if res.result.type != "succeeded":
+                    unread[row["url"]] = f"model request {res.result.type}"
+                    continue
+                try:
+                    r = read.parse_message(res.result.message, MODEL)
+                except Exception as e:
+                    unread[row["url"]] = f"model output unusable: {e}"
+                    continue
+                r["verification"] = check(texts[row["url"]], [{"quote": p["quote"], "page": p["page"]}
+                                                              for p in r["reading"]["points"]])
+                cost += r["cost_usd"]
+                results[row["url"]] = r
+    elif args.dry_run:
+        return 0
+
+    md = render(today, batch, st, picks, n_scoring, results, unread, capped, cost, args.k)
+    out.write_text(md, encoding="utf-8")
+    out.with_suffix(".json").write_text(json.dumps(
+        {"results": results, "unread": unread, "cost_usd": round(cost, 4),
+         "stats": st, "picks": [p["url"] for p in picks]}, indent=1, ensure_ascii=False, default=str))
+    if not (args.no_read or args.no_mark):   # tests and dry runs never mark files digested
+        state["digested_urls"] = sorted(set(state["digested_urls"]) | {r["url"] for r in batch["files"]})
+        state["last_digest"] = today
+        data.save_state(state)
+    print(f"wrote {out.relative_to(ROOT)}; cost ${cost:.2f}; unread: {len(unread)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
