@@ -1,0 +1,538 @@
+{
+ "results": {
+  "https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2026002248%20DEC.pdf": {
+   "reading": {
+    "headline": "The EEOC denied a Postal Service employee's request to reconsider its earlier appellate decision, leaving in place the summary judgment ruling, the denial of attorney's fees, and a $3,500 compensatory damages award, because the request was essentially a second appeal.",
+    "what_happened": "The complainant, a U.S. Postal Service employee, asked the Commission to reconsider its earlier appellate decision. That decision had affirmed an administrative judge's summary judgment ruling, upheld a denial of attorney's fees, and left in place a $3,500 compensatory damages award. She argued that factual disputes remained, that she was denied adequate discovery, that EEOC Public Portal technical problems should have excused the fee issue, that the damages were too low, and that the agency had not complied with orders on notice posting and training. The Commission found she had not shown a clearly erroneous interpretation of fact or law or a substantial impact on agency policy, and it denied the request.",
+    "commission_decision": "reconsideration_denied",
+    "discrimination": "found",
+    "relief": "None in this decision. The earlier appellate decision, including the $3,500 compensatory damages award and the administrative judge's orders on notice posting and training, remains in effect.",
+    "points": [
+     {
+      "point": "The Commission denied reconsideration because the request did not meet either regulatory ground. It treated the request as an improper second appeal.",
+      "quote": "Upon review, the Commission finds that Complainant provides no evidence to warrant granting her request. The Commission emphasizes that a request for reconsideration is not a second appeal to the Commission.",
+      "page": 2
+     },
+     {
+      "point": "The complainant challenged the summary judgment ruling on the grounds that factual disputes remained and that discovery had been inadequate.",
+      "quote": "In her request for reconsideration, Complainant argues that the Commission erred in affirming the AJ’s grant of summary judgment because genuine issues of material fact remained and she was denied adequate discovery.",
+      "page": 1
+     },
+     {
+      "point": "The complainant also argued that the agency had not complied with the administrative judge's remedial orders. The decision denies reconsideration without separately addressing this argument.",
+      "quote": "Finally, Complainant maintains that the Agency failed to comply with the AJ’s orders regarding notice posting and mandatory training.",
+      "page": 2
+     },
+     {
+      "point": "The earlier appellate decision stands as the Commission's final decision. No further administrative appeal is available, but the complainant may file a civil action in federal district court within 90 days.",
+      "quote": "After reviewing the previous decision and the entire record, the Commission finds that the request fails to meet the criteria of 29 C.F.R. § 1614.405(c), and it is the decision of the Commission to deny the request.",
+      "page": 2
+     }
+    ],
+    "not_stated": [
+     "The complainant's job, the bases of discrimination alleged, and the specific claims on which discrimination was found",
+     "Why the attorney's fees request was denied and what the Portal technical difficulties involved",
+     "Whether the Commission examined or resolved the complainant's claim that the agency had not complied with the notice-posting and training orders"
+    ]
+   },
+   "model": "claude-opus-5-5",
+   "usage": {
+    "input_tokens": 3130,
+    "output_tokens": 1816
+   },
+   "cost_usd": 0.0244,
+   "verification": [
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    }
+   ]
+  },
+  "https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2026003716%20DEC.pdf": {
+   "reading": {
+    "headline": "The EEOC reversed the Department of Health and Human Services' dismissal of a reasonable accommodation complaint, holding that once the MSPB dismissed the employee's earlier appeal for lack of jurisdiction, the matter was no longer mixed and the election-of-forum rule no longer barred the EEO complaint.",
+    "what_happened": "The complainant, a GS-13 management analyst in the Department of Health and Human Services' Office of the Secretary, alleged disability discrimination, reprisal for requesting accommodation, and harassment when management denied her reasonable accommodation request. The agency dismissed her EEO complaint because she had first filed a mixed case appeal with the Merit Systems Protection Board (MSPB). Because the MSPB later dismissed that appeal for lack of jurisdiction, the Commission reversed the dismissal and sent the complaint back to the agency for investigation.",
+    "commission_decision": "remanded",
+    "discrimination": "not_reached",
+    "relief": "Reversal of the dismissal and a remand ordering the agency to investigate the complaint. The agency must acknowledge the remanded claims within 30 days and provide the investigative file and notice of rights within 150 days.",
+    "points": [
+     {
+      "point": "The MSPB's dismissal for lack of jurisdiction ended the election-of-forum bar. Even though the complainant went to the MSPB first, the matter was no longer a mixed case, so dismissing her EEO complaint under the election rule was improper.",
+      "quote": "The MSPB dismissed Complainant's appeal for lack of jurisdiction without a hearing. Accordingly, we conclude that the matter is no longer mixed and the dismissal of the complaint by the Agency pursuant to 29 C.F.R. § 1614.107(a)(4) was not appropriate.",
+      "page": 3
+     },
+     {
+      "point": "The governing rule: an employee may file a mixed case with the agency or the MSPB but not both. If the MSPB dismisses on jurisdictional grounds, however, the employee gets the right to pursue an EEO complaint.",
+      "quote": "However, if a person files a mixed case appeal with the MSPB instead of a mixed case complaint and the MSPB dismisses the appeal for jurisdictional reasons, the agency shall promptly notify the individual in writing of the right to contact an EEO counselor within 45 days of receipt of this notice and to file an EEO complaint (subject to § 1614.107).",
+      "page": 3
+     },
+     {
+      "point": "The agency's appeal file left out the formal complaint and the MSPB documents it relied on. The Commission decided the appeal using copies the complainant supplied.",
+      "quote": "We also note that the Agency failed to include a copy of the formal complaint or MSPB documents on which it based its dismissal in the complaint file provided. However, Complainant provided these documents and thus the record is sufficiently developed for us to make a determination regarding Complainant’s appeal.",
+      "page": 2
+     },
+     {
+      "point": "The agency was ordered to investigate the claims under the standard EEO timelines.",
+      "quote": "The Agency is ordered to process the remanded claims in accordance with 29 C.F.R. § 1614.108.  The Agency shall acknowledge to the Complainant that it has received the remanded claims within thirty (30) calendar days of the date this decision was issued.",
+      "page": 4
+     }
+    ],
+    "not_stated": [
+     "Whether the agency had notified the complainant of her right to contact an EEO counselor after the MSPB's jurisdictional dismissal, as the regulation requires.",
+     "The details of the accommodation requested or why management denied it.",
+     "What new claims the complainant tried to raise on appeal, which the Commission declined to consider."
+    ]
+   },
+   "model": "claude-opus-5-5",
+   "usage": {
+    "input_tokens": 6761,
+    "output_tokens": 1200
+   },
+   "cost_usd": 0.0255,
+   "verification": [
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    }
+   ]
+  },
+  "https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2026003363%20DEC.pdf": {
+   "reading": {
+    "headline": "The EEOC vacated an Air Force order finding no discrimination in a firefighter's non-selection and sent the case back for a hearing before a different administrative judge, because panel members' conflicting accounts and evidence of questionable scoring raised real factual disputes about race and retaliation.",
+    "what_happened": "A lead firefighter at an Air Force installation alleged he was not selected for an Assistant Chief of Training position because of race, color, age, and reprisal for prior EEO activity, including a prior settlement that gave him priority consideration for this selection. An administrative judge granted the Agency's motion for a decision without a hearing, over the complainant's objection, and the Agency adopted the finding of no discrimination. The Commission found genuine disputes of material fact about pretext and retaliation, vacated the final order, and remanded for a hearing before a different administrative judge.",
+    "commission_decision": "remanded",
+    "discrimination": "not_reached",
+    "relief": "Remand for a hearing before a different administrative judge; the Agency must send the complaint file to the EEOC Hearings Unit within 15 calendar days.",
+    "points": [
+     {
+      "point": "The Commission held that summary judgment was improper because the complainant raised a genuine factual dispute over whether the Agency's reason for the selection was a pretext. The Agency's reason was that the selectee scored highest once interview scores were added to resume scores.",
+      "quote": "After a de novo review of the record, however, we find that Complainant raised a genuine issue of material fact as to whether the Agency’s explanation is a pretext for discrimination and/or retaliation.",
+      "page": 6
+     },
+     {
+      "point": "Two panel members said the selecting official and another panelist referred to the complainant's prior EEO complaint and his settlement-based priority consideration. They said they believed this played a part in his non-selection.",
+      "quote": "PM5 noted that SO mentioned to the hiring panel the fact that Complainant suggested he was entitled to priority consideration because of a prior EEO complaint and that SO was not going to consider it.",
+      "page": 7
+     },
+     {
+      "point": "One panel member described a remark by the Deputy Fire Chief, who also served on the panel, that supported a possible race motive. The record also showed that the selecting official and two panelists were suspected of questionable scoring practices in this selection.",
+      "quote": "PM4 stated that in response to Complainant’s question, PM1 said that he [ PM1] talks to Black people differently than other people.",
+      "page": 7
+     },
+     {
+      "point": "The Commission ordered that a different administrative judge hold the hearing. It noted that the age claim could still be addressed through a summary judgment motion on remand.",
+      "quote": "Thereafter, a different Administrative Judge shall hold a hearing and issue a decision on the complaint in accordance with 29 C.F.R. § 1614.109 and the Agency shall issue a final action in accordance with 29 C.F.R. § 1614.110.",
+      "page": 9
+     }
+    ],
+    "not_stated": [
+     "The selectee's actual age, which the Agency did not provide during the investigation",
+     "The numerical scores each panel member gave the candidates",
+     "The outcome of the Agency's review of the suspected questionable hiring practices beyond the officials being removed from hiring actions through March 2024"
+    ]
+   },
+   "model": "claude-opus-5-5",
+   "usage": {
+    "input_tokens": 11177,
+    "output_tokens": 1737
+   },
+   "cost_usd": 0.0397,
+   "verification": [
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    }
+   ]
+  },
+  "https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2024002410%20DEC.pdf": {
+   "reading": {
+    "headline": "The EEOC vacated a summary decision for the Defense Commissary Agency and ordered a hearing before a different administrative judge, holding that a supervisor's alleged ethnic slur and anti-immigrant remark would be severe enough to support a harassment claim, so his denial created a credibility dispute that needs a hearing.",
+    "what_happened": "The complainant, a computer-assisted ordering technician at a Defense Commissary Agency commissary, alleged harassment based on national origin (Egyptian), religion (Muslim), and color (Brown). He cited denied training and system access, exclusion from meetings, a supervisor's remark that he was \"next\" to be gone, coworker conduct, and a confrontation over a torn painting in which the supervisor allegedly used an ethnic slur and said people like him should not be allowed into the country. An administrative judge granted the agency summary judgment, finding that the remarks, even if made, were not severe or pervasive enough to be harassment. The Commission vacated that decision, holding that the alleged remarks would be severe, that the supervisor's denial raised a credibility issue requiring a hearing, and that the training and work-assignment claims should have been analyzed as disparate treatment.",
+    "commission_decision": "remanded",
+    "discrimination": "not_reached",
+    "relief": "The agency's final action is vacated. The complaint goes back for an administrative hearing before a different administrative judge, and the agency must send the complaint file to the EEOC Hearings Unit within 15 calendar days.",
+    "points": [
+     {
+      "point": "The administrative judge made a legal error in treating the supervisor's alleged remarks as not severe enough for harassment. Because the supervisor denies making them, the credibility dispute must be resolved at a hearing on all the claims.",
+      "quote": "Therefore, summary judgment is inappropriate because (1) a legal error occurred in not finding Supervisor 1’s remarks sufficiently severe to demonstrate harassment; and (2) given that we find that if they occurred, they would likely demonstrate harassment by Supervisor 1 and animus, we must resolve the outstanding credibility issue at an administrative hearing on all the claims.",
+      "page": 8
+     },
+     {
+      "point": "The Commission said the administrative judge wrongly accepted the agency's description of the supervisor's \"you're next\" remark as occasional teasing, since the complainant found it unwelcome and threatening.",
+      "quote": "In characterizing this as occasional teasing, the AJ incorrectly accepted the characterization offered by the agency when Complainant found the remark unwelcome  and threatening, coming from his supervisor.",
+      "page": 8
+     },
+     {
+      "point": "The disputes over training and work assignments should have been analyzed separately as disparate treatment claims, not only folded into the harassment claim.",
+      "quote": "We disagree as at least the alleged disputes over training and work assignments should have been  addressed separately as disparate treatment claims.",
+      "page": 8
+     },
+     {
+      "point": "The case goes to a hearing before a different administrative judge. Separately, the Commission rejected the complainant's claims of judicial bias and of denied amendment or consolidation, finding no support for them in the record.",
+      "quote": "Thereafter, a different Administrative Judge shall hold a hearing and issue a decision on the complaint in accordance with 29 C.F.R. § 1614.109 and the Agency shall issue a final action in accordance with 29 C.F.R. § 1614.110.",
+      "page": 9
+     }
+    ],
+    "not_stated": [
+     "Why the Commission ordered that a different administrative judge hear the case.",
+     "Whether the agency took any action against the supervisor after the complainant reported the painting confrontation to management and Human Resources.",
+     "How the complainant's separate complaint, which he said should have been consolidated, is being handled."
+    ]
+   },
+   "model": "claude-opus-5-5",
+   "usage": {
+    "input_tokens": 11673,
+    "output_tokens": 2225
+   },
+   "cost_usd": 0.0456,
+   "verification": [
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    }
+   ]
+  },
+  "https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2026003320%20DEC.pdf": {
+   "reading": {
+    "headline": "The EEOC reversed the Transportation Security Administration's dismissal of an EEO complaint as one day late, holding that the complainant's psychiatric hospitalization, documented by medical records, justified extending the 45-day deadline for contacting an EEO counselor.",
+    "what_happened": "A Transportation Security Officer at an airport alleged race (Asian) and disability (asthma) discrimination when management changed his shift, denied his reasonable accommodation request to stay on the afternoon shift, denied his FMLA request, and fired him during his probationary period. The agency dismissed the complaint because his EEO counselor contact came 46 days after the termination, one day past the 45-day limit, and said he had not provided medical evidence for his explanation that he was unexpectedly hospitalized. On appeal he submitted emergency department and psychiatric records, and the Commission found he was incapacitated, treated his contact as timely, reversed the dismissal, and sent the complaint back to the agency for investigation.",
+    "commission_decision": "remanded",
+    "discrimination": "not_reached",
+    "relief": "The dismissal is reversed and the complaint is remanded. The agency must acknowledge the remanded claims within 30 days, investigate them, and provide the investigative file and notice of rights within 150 days.",
+    "points": [
+     {
+      "point": "The Commission found that the complainant's medically documented incapacity on the day before his EEO contact excused the one-day delay, and it treated his contact as timely.",
+      "quote": "We find that Complainant was so medically incapacitated on March 23, 2026, that he was rendered unable to contact an EEO counselor or sign the release that would allow his attorney to initiate EEO contact, as planned.",
+      "page": 4
+     },
+     {
+      "point": "Medical reasons extend the deadline only when medical evidence supports them. The agency had dismissed the complaint for lack of such evidence, and the complainant cured that gap by submitting records on appeal.",
+      "quote": "Claims of  incapacitation must be supported by medical evidence.",
+      "page": 3
+     },
+     {
+      "point": "The Commission also relied on the complainant's diligence: as soon as he could, he authorized his attorney to contact the EEO office.",
+      "quote": "We note that Complainant demonstrated due diligence  to preserve his EEO rights when he provided his attorney with permission to initiate EEO contact on March 24, 2026 .",
+      "page": 4
+     },
+     {
+      "point": "The agency must now investigate the complaint under the standard procedures.",
+      "quote": "The Agency is ordered to process the remanded claims in accordance with 29 C.F.R. § 1614.108.",
+      "page": 4
+     }
+    ],
+    "not_stated": [
+     "Why the complainant or his attorney did not contact an EEO counselor earlier in the 45-day period, before the hospitalization",
+     "Whether the agency challenged the authenticity or sufficiency of the medical records submitted on appeal",
+     "Any view on the merits of the discrimination, accommodation, FMLA, or termination claims"
+    ]
+   },
+   "model": "claude-opus-5-5",
+   "usage": {
+    "input_tokens": 7050,
+    "output_tokens": 1669
+   },
+   "cost_usd": 0.0308,
+   "verification": [
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    }
+   ]
+  },
+  "https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2025003782%20DEC.pdf": {
+   "reading": {
+    "headline": "The EEOC held that a Department of Veterans Affairs memorandum telling an employee who asked for a voluntary downgrade that she \"may not file\" an EEO complaint about the change was per se retaliatory interference with the EEO process, even without intent to retaliate, while upholding the agency's denial of a retention bonus.",
+    "what_happened": "A dental assistant at a VA medical center alleged reprisal when a Human Resources Manager gave her a \"Voluntary Change to Lower Grade\" memorandum saying she could not file an EEO complaint about the requested transfer, and when she was denied a retention bonus. An administrative judge granted summary judgment for the agency, finding no reprisal, and the agency adopted that decision. On de novo review, the Commission affirmed on the bonus claim but reversed on the memorandum claim, finding per se interference with the EEO process, and ordered remedies.",
+    "commission_decision": "modified",
+    "discrimination": "found",
+    "relief": "Supplemental investigation and new final decision on compensatory damages, with payment of any amount found owed; four hours of EEO training for the Human Resources Manager on Title VII and reprisal; agency must consider disciplining the Manager and explain its decision; posting of a notice at the facility; reasonable attorney's fees if the complainant was represented by an attorney.",
+    "points": [
+     {
+      "point": "The waiver clause in the voluntary downgrade memorandum was per se interference with the EEO process, regardless of the agency's intent to limit its liability.",
+      "quote": "Regardless of any potential intent to the contrary, such as an intent to reduce the liability of the Agency, we find undisputed evidence establishes that the foregoing provision constitutes per se interference with the EEO process.",
+      "page": 5
+     },
+     {
+      "point": "The Commission reasoned that the clause on its face discourages employees from using the EEO process, and that intent to retaliate is not required for a per se violation.",
+      "quote": "A plain reading of the provision shows that it discourages those requesting a transfer, including Complainant, from participating in the EEO process, i.e., filing an EEO complaint related to the requested transfer.",
+      "page": 5
+     },
+     {
+      "point": "The bonus denial was upheld because agency policy required employees transferring into a position covered by a group retention incentive to serve 90 days first, and the complainant offered only her own beliefs to show pretext.",
+      "quote": "The relevant portion of the policy indicates that an employee who transfers into a position covered by a group retention incentive must serve at least 90 days before being authorized the incentive.",
+      "page": 4
+     },
+     {
+      "point": "The agency must investigate and decide compensatory damages, and must also train the Manager, consider discipline, and post a notice.",
+      "quote": "Within sixty (60) calendar days of the date this decision is issued, the Agency shall conduct and complete a supplemental investigation to determine whether Complainant is entitled to compensatory damages for this violation of Title VII.",
+      "page": 5
+     }
+    ],
+    "not_stated": [
+     "The amount of compensatory damages, if any, the complainant will receive.",
+     "Whether the complainant was represented by an attorney and so will receive attorney's fees.",
+     "Whether the complainant later received the retention incentive after serving 90 days in her new position."
+    ]
+   },
+   "model": "claude-opus-5-5",
+   "usage": {
+    "input_tokens": 9463,
+    "output_tokens": 1808
+   },
+   "cost_usd": 0.037,
+   "verification": [
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    }
+   ]
+  },
+  "https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2026002490%20DEC.pdf": {
+   "reading": {
+    "headline": "The EEOC found that the Postal Service breached a settlement by keeping a rescinded letter of warning in a letter carrier's file and relying on it to suspend him, and ordered the agency to remove the letter and reconsider the suspension.",
+    "what_happened": "A Postal Service city letter carrier settled an informal EEO matter on terms requiring the agency to rescind a letter of warning for failure to follow instructions, remove it from his personnel file, and make it inadmissible in future discipline. He later alleged a breach because the letter stayed in his file and was cited in a seven-day suspension. The agency found it had complied and, in the alternative, that his breach claim was untimely. The Commission reversed, finding a breach and a timely claim, and ordered specific performance.",
+    "commission_decision": "reversed_agency",
+    "discrimination": "not_reached",
+    "relief": "Specific performance of the settlement: the agency must remove the letter of warning from the complainant's personnel file and reconsider the seven-day suspension without relying on or referring to the letter. The agency must notify the complainant and the Commission when this is done and pay any legal costs, including reasonable attorney's fees, of the complainant's efforts to obtain compliance.",
+    "points": [
+     {
+      "point": "The Commission held that the agency breached the settlement by leaving the letter of warning in the complainant's file and relying on it in later discipline.",
+      "quote": "The Agency’s failure to remove the letter of warning from Complainant’s records, and reliance on it in subsequent disciple constituted a breach on the part of the Agency.",
+      "page": 3
+     },
+     {
+      "point": "The Commission rejected the agency's timeliness defense. The 30-day period to report the breach ran from the date the agency used the letter in the suspension notice, not from the date the settlement was signed.",
+      "quote": "We disagree; the Agency breached the settlement agreement when it utilized the letter of warning in the Notice of Suspension. Therefore, Complainant had 30 days from April 16, 2026, to allege noncompliance.",
+      "page": 3
+     },
+     {
+      "point": "The complainant's evidence was the suspension notice itself, which showed that management cited the letter of warning as a step in progressive discipline.",
+      "quote": "He submitted a Notice of Suspension from April 16, 2026, which discloses that the letter of warning remained in his file and was utilized by management in its progressive disciplinary decision to suspend him from seven days.",
+      "page": 3
+     },
+     {
+      "point": "Because the complainant asked for specific performance, the Commission ordered the agency to carry out the settlement and to pay the costs of his efforts to enforce it, including attorney's fees.",
+      "quote": "Pay any legal costs that may be associated with Complainant's efforts to obtain full compliance, including any reasonable attorney's fees.",
+      "page": 4
+     }
+    ],
+    "not_stated": [
+     "Whether the seven-day suspension must be rescinded, or whether the complainant gets back pay for it, once the agency reconsiders it",
+     "The bases of discrimination alleged in the underlying EEO matter",
+     "How the Commission weighed the manager's affidavit saying the letter of warning had been removed"
+    ]
+   },
+   "model": "claude-opus-5-5",
+   "usage": {
+    "input_tokens": 6717,
+    "output_tokens": 1964
+   },
+   "cost_usd": 0.0331,
+   "verification": [
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    }
+   ]
+  },
+  "https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2026000191%20DEC.pdf": {
+   "reading": {
+    "headline": "The EEOC found that the Postal Service retaliated against a clerk when a manager disclosed her EEO complaint to an acting supervisor, drawing an adverse inference against the agency because its investigator never tried to interview the key witnesses, but it rejected her harassment claim over a physical run-in with a supervisor.",
+    "what_happened": "The complainant, a Postal Service clerk at a mail processing facility, alleged discrimination based on race, national origin, sex, color, age and reprisal. She said an acting supervisor shoulder-checked her and management responded poorly, and that a manager later disclosed details of her EEO complaint to an acting supervisor. The agency found no discrimination without a hearing. On de novo review the Commission agreed there was no hostile work environment, but held that the incomplete investigation justified an adverse inference against the agency. It found the disclosure was unlawful retaliation and modified the decision, remanding for remedies.",
+    "commission_decision": "modified",
+    "discrimination": "found",
+    "relief": "A supplemental investigation and new agency decision on compensatory damages, with payment of any amount determined. One hour of EEO training for the facility's logistics managers, with emphasis on retaliation and the confidentiality of EEO activity. The agency must consider discipline for the manager who made the disclosure. A notice must be posted at the facility. Reasonable attorney's fees are available if the complainant was represented by an attorney.",
+    "points": [
+     {
+      "point": "The Commission found the investigation inadequate on the disclosure claim. The investigator never tried to contact the coworker who allegedly received the information and made only one attempt to get an affidavit from the manager. On that basis the Commission drew an adverse inference that their testimony would have confirmed the disclosure.",
+      "quote": "Upon review, the Commission finds that the investigation was inadequate and that the record lacks the thoroughness required for the fact finder to address the ultimate issue of whether discrimination occurred as alleged in claim (2). The EEO investigator inexplicably failed to attempt to contact Coworker -1, the individual to whom Manager -1 allegedly disclosed Complainant’s protected EEO activity.",
+      "page": 7
+     },
+     {
+      "point": "A manager's disclosure of an employee's EEO activity to a coworker with no need to know is unlawful retaliation in itself. The complainant did not need comparator evidence or other proof of motive, contrary to the agency's reasoning.",
+      "quote": "Contrary to the Agency’s statement in the FAD, Complainant is not required to demonstrate comparator evidence or other evidence of Manager-1’s retaliatory motive  in order to demonstrate that she was subjected to unlawful retaliation. Under the circumstances, Manager-1’s disclosure of Complainant’s EEO activity to Coworker -1 constitutes unlawful retaliation in violation of Title VII.",
+      "page": 11
+     },
+     {
+      "point": "The harassment claim failed. The Commission found the complainant had not shown the supervisor acted because of her protected bases, and a single shoulder bump during an argument she started was not severe or pervasive enough. In a footnote, the Commission voiced concern that the agency moved her rather than the alleged harasser.",
+      "quote": "Even if we were to assume that Supervisor -1 intentionally bumped into Complainant’s shoulder , we find that this would be insufficient to establish that she was subjected to a hostile work environment.",
+      "page": 9
+     },
+     {
+      "point": "The Commission ordered the agency to consider disciplining the manager even though he had reportedly been removed, in case he returns to federal employment.",
+      "quote": "Although the Agency has indicated that Manager-1 was removed, we are ordering consideration of discipline for Manager-1 in the event that he returns to federal employment in the future.",
+      "page": 13
+     }
+    ],
+    "not_stated": [
+     "The amount of compensatory damages, if any, the complainant will receive",
+     "Whether the complainant was represented by an attorney",
+     "Documentation of when or why the manager who made the disclosure was removed from his position"
+    ]
+   },
+   "model": "claude-opus-5-5",
+   "usage": {
+    "input_tokens": 16303,
+    "output_tokens": 2266
+   },
+   "cost_usd": 0.0553,
+   "verification": [
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    },
+    {
+     "status": "ok"
+    }
+   ]
+  }
+ },
+ "unread": {},
+ "cost_usd": 0.2914,
+ "stats": {
+  "n": 86,
+  "n_all": 5744,
+  "agencies": [
+   [
+    "United States Postal Service",
+    31
+   ],
+   [
+    "Department of Veterans Affairs",
+    13
+   ],
+   [
+    "Department of Homeland Security",
+    6
+   ],
+   [
+    "Department of War",
+    5
+   ],
+   [
+    "Department of the Navy",
+    5
+   ],
+   [
+    "Department of Agriculture",
+    4
+   ]
+  ],
+  "n_agencies": 17,
+  "bases": [
+   [
+    "disability",
+    36
+   ],
+   [
+    "reprisal",
+    40
+   ],
+   [
+    "race",
+    27
+   ],
+   [
+    "sex",
+    26
+   ],
+   [
+    "age",
+    25
+   ]
+  ],
+  "outcomes": [
+   [
+    "a finding of discrimination",
+    3,
+    187
+   ],
+   [
+    "the Commission changed the result under review",
+    8,
+    394
+   ],
+   [
+    "the complainant got relief",
+    9,
+    517
+   ]
+  ],
+  "telework": 9,
+  "lag_median": 2,
+  "lag_over_year": 2,
+  "lag_known": 85
+ },
+ "picks": [
+  "https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2025003782%20DEC.pdf",
+  "https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2026000191%20DEC.pdf",
+  "https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2026002248%20DEC.pdf",
+  "https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2026002490%20DEC.pdf",
+  "https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2026003320%20DEC.pdf",
+  "https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2026003716%20DEC.pdf",
+  "https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2024002410%20DEC.pdf",
+  "https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2026003363%20DEC.pdf"
+ ]
+}
