@@ -57,8 +57,11 @@ def new_batch(listing: list[dict], decisions: list[dict], state: dict) -> dict:
     listed but with no extracted row yet (the daily extraction job may lag), "listing_by_url"}.
     """
     done = set(state["digested_urls"])
-    files = [r for r in listing
-             if day(r["first_seen"]) > state["baseline_first_seen"] and r["url"] not in done]
+    files, seen = [], set()
+    for r in listing:
+        if day(r["first_seen"]) > state["baseline_first_seen"] and r["url"] not in done and r["url"] not in seen:
+            seen.add(r["url"])   # the listing can repeat a URL; count it once
+            files.append(r)
     by_url = {r["url"]: r for r in decisions}
     return {
         "files": files,

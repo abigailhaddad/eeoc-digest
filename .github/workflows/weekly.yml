@@ -61,6 +61,9 @@ jobs:
           f="digests/$(date -u +%F).md"
           [ -f "$f" ] || { echo "no digest written"; exit 1; }
           if grep -q '^NOTHING NEW' "$f"; then echo "Nothing new this week; no issue opened."; exit 0; fi
+          # a rerun on the same day leaves the real digest in place; don't post it a second time
+          existing=$(gh issue list --state all --search "\"EEOC decisions: $(date -u +%F)\" in:title" --json number --jq length)
+          if [ "$existing" -gt 0 ]; then echo "An issue for $(date -u +%F) already exists."; exit 0; fi
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main/$f"
           # issue bodies max out at 65,536 characters; long weeks link to the full file
           python - "$f" "$url" > body.md <<'EOF'

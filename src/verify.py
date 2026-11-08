@@ -54,7 +54,10 @@ def check(raw_text: str, items: list[dict]) -> list[dict]:
     doc = PagedText(raw_text)
     out = []
     for it in items:
-        q = norm(it["quote"])
+        q = norm(it.get("quote") or "")
+        if not q:
+            out.append({"status": "not_found", "detail": "empty quote"})
+            continue
         pos = doc.full.find(q)
         if pos >= 0:
             a, b = doc.page_of(pos), doc.page_of(pos + len(q) - 1)
