@@ -101,8 +101,14 @@ def test_render_flags_when_extraction_and_reading_disagree():
     assert "reading the decision says 'found'" in _render({**READING, "discrimination": "found"}, row(1, found=False))
 
 
-def test_outcome_labels_keep_capital_letters():
-    assert "- The Commission changed the result under review:" in _render(READING, row(1))
+def test_the_posted_section_is_prose_with_the_numbers_from_the_counts():
+    text = _render(READING, row(1, found=True, agency="USPS"))
+    section = text.split("## What was posted")[1].split("## Worth reading")[0]
+    assert "USPS accounted for 1 of the 1 decisions" in section and "1 agency in all" in section
+    assert "A finding of discrimination appears in 1 of the 1 (100.0%)" in section
+    assert "The Commission changed the result under review in 0" in section
+    assert "\n- " not in section                                     # no bullet list
+
 
 
 # ---- audit ---------------------------------------------------------------

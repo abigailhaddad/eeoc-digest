@@ -75,6 +75,35 @@ def disagreement(row: dict, reading: dict) -> str:
     return ""
 
 
+def plain_list(items: list[str]) -> str:
+    items = [i for i in items if i]
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1] if items else ""
+
+
+def pct(c: int, n: int) -> str:
+    return f"{c / n:.1%}"
+
+
+def posted_in_prose(st: dict) -> list[str]:
+    """The batch's counts as two short paragraphs. Every number comes from stats.summarize."""
+    n, n_all = st["n"], st["n_all"]
+    (a1, c1), rest = st["agencies"][0], st["agencies"][1:3]
+    lead = f"{a1} accounted for {c1} of the {n} decisions"
+    if rest:
+        lead += ", followed by " + plain_list([f"{a} ({c})" for a, c in rest])
+    lead += f"; {st['n_agencies']} {'agency' if st['n_agencies'] == 1 else 'agencies'} in all."
+    bases = plain_list([f"{b} in {c}" for b, c in st["bases"]])
+    out = [f"{lead} Bases cited, counting each decision under every basis it cites: {bases}."]
+    o = {label: (c, c_all) for label, c, c_all in st["outcomes"]}
+    found, changed, relief = (o[k] for k in ("a finding of discrimination", "the Commission changed the result under review",
+                                             "the complainant got relief"))
+    out.append(f"A finding of discrimination appears in {found[0]} of the {n} ({pct(found[0], n)}), against {pct(found[1], n_all)} "
+               f"across all {n_all:,} decisions since 2025. The Commission changed the result under review in {changed[0]} "
+               f"({pct(changed[0], n)}, against {pct(changed[1], n_all)}), and the complainant got relief in {relief[0]} "
+               f"({pct(relief[0], n)}, against {pct(relief[1], n_all)}). Telework came up in {st['telework']}.")
+    return out
+
+
 def render(today, batch, st, picks, n_scoring, results, unread, capped, cost, k) -> str:
     L = [f"# EEOC federal-sector decisions: {today}", ""]
     firsts = sorted(data.day(r["first_seen"]) for r in batch["files"])
@@ -91,13 +120,9 @@ def render(today, batch, st, picks, n_scoring, results, unread, capped, cost, k)
                  f"and {st['lag_over_year']} of {st['lag_known']} were decided more than a year before posting. "
                  "This digest is about what was posted, not what was decided this week.")
     L += ["", "## What was posted", ""]
-    L.append("- Agencies (" + str(st["n_agencies"]) + " in all): "
-             + ", ".join(f"{a} {c}" for a, c in st["agencies"]))
-    L.append("- Bases cited (a decision can cite several): " + ", ".join(f"{b} {c}" for b, c in st["bases"]))
-    for label, c, c_all in st["outcomes"]:
-        L.append(f"- {label[0].upper()}{label[1:]}: {c} of {st['n']} ({c / st['n']:.1%}); "
-                 f"across all {st['n_all']:,} decisions since 2025: {c_all / st['n_all']:.1%}")
-    L.append(f"- Telework came up in {st['telework']}")
+    for para in posted_in_prose(st):
+        L += [para, ""]
+    L.pop()
 
     if picks:
         L += ["", "## Worth reading", "",
@@ -118,7 +143,7 @@ def render(today, batch, st, picks, n_scoring, results, unread, capped, cost, k)
             for p, v in zip(r["points"], res["verification"]):
                 flag = "" if v["status"] == "ok" else f" ⚠️ quote {v['status'].replace('_', ' ')}"
                 quote = " ".join(p["quote"].split())   # a quote wrapped across PDF lines would break the blockquote
-                L += [f"- {p['point']} (p. {p['page']}){flag}", f"  > “{quote}”"]
+                L += ["", f"{p['point']} (p. {p['page']}){flag}", "", f"> “{quote}”"]
             if r["not_stated"]:
                 L += ["", "The decision doesn't say: " + "; ".join(x.strip().rstrip(".") for x in r["not_stated"]) + "."]
             if d := disagreement(row, r):
