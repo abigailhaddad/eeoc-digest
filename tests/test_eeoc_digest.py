@@ -1,3 +1,4 @@
+import json
 import sys
 from pathlib import Path
 
@@ -126,3 +127,60 @@ def test_audit_number_lookup_is_whole_number():
     s = _source({1: "She received $3,500 and 13.85 days."})
     assert s.has_number("$3,500") and s.has_number("13.85")
     assert not s.has_number("3.85") and not s.has_number("$35,000")
+
+
+# ---- fixes from the 2026-11-08 code review -----------------------------------
+
+def test_new_batch_counts_a_url_listed_twice_once():
+    listing = [{"url": "https://x/a.pdf", "first_seen": "2026-11-05"}, {"url": "https://x/a.pdf", "first_seen": "2026-11-05"}]
+    state = {"baseline_first_seen": "2026-11-01", "digested_urls": [], "last_digest": None}
+    assert len(data.new_batch(listing, [{"url": "https://x/a.pdf"}], state)["files"]) == 1
+
+
+def test_pick_keeps_rows_without_a_file_hash_distinct():
+    rows = [{**row(1, found=True), "sha256": None}, {**row(2, found=True), "sha256": None}]
+    assert len(pick.pick(rows, 8)[0]) == 2
+
+
+def test_verify_handles_empty_and_missing_quotes_without_crashing():
+    import verify
+    out = verify.check("[[Page 1]]\nSome decision text that is long enough to search through.", [
+        {"quote": "", "page": 1}, {"quote": "   ", "page": 1}, {"quote": None, "page": 1}])
+    assert [o["status"] for o in out] == ["not_found"] * 3
+
+
+def _run_main(monkeypatch, tmp_path, listing, decisions, argv=()):
+    monkeypatch.setattr(data, "load_remote", lambda: (listing, decisions))
+    monkeypatch.setattr(data, "STATE", tmp_path / "state" / "digested.json")
+    monkeypatch.setattr(digest, "DIGESTS", tmp_path / "digests")
+    monkeypatch.setattr(sys, "argv", ["digest.py", *argv])
+    return digest.main()
+
+
+def _listing(*names):
+    return [{"url": f"https://x/{n}.pdf", "first_seen": "2026-11-05", "posted_folder_date": "2026-11-04"} for n in names]
+
+
+def test_files_listed_but_not_yet_extracted_are_not_marked_digested_and_do_not_crash(monkeypatch, tmp_path):
+    from datetime import date
+    assert _run_main(monkeypatch, tmp_path, _listing("a", "b"), []) == 0           # none extracted: used to divide by zero
+    out = (tmp_path / "digests" / f"{date.today().isoformat()}.md").read_text()
+    assert out.startswith("NOTHING NEW") and "none has extracted fields" in out
+    assert not (tmp_path / "state" / "digested.json").exists()                     # they will be counted later
+
+
+def test_only_extracted_files_are_marked_digested(monkeypatch, tmp_path):
+    decisions = [row("a")]                                                         # scores zero: no model call is needed
+    decisions[0]["url"] = "https://x/a.pdf"
+    assert _run_main(monkeypatch, tmp_path, _listing("a", "b"), decisions) == 0
+    state = json.loads((tmp_path / "state" / "digested.json").read_text())
+    assert state["digested_urls"] == ["https://x/a.pdf"]                           # b waits for extraction
+
+
+def test_a_same_day_rerun_with_nothing_new_does_not_overwrite_the_real_digest(monkeypatch, tmp_path):
+    from datetime import date
+    out = tmp_path / "digests" / f"{date.today().isoformat()}.md"
+    out.parent.mkdir()
+    out.write_text("THE REAL DIGEST\n")
+    assert _run_main(monkeypatch, tmp_path, [{"url": "https://x/old.pdf", "first_seen": "2026-11-01"}], []) == 0
+    assert out.read_text() == "THE REAL DIGEST\n"

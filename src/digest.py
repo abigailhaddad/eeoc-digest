@@ -83,9 +83,9 @@ def render(today, batch, st, picks, n_scoring, results, unread, capped, cost, k)
     if batch["unextracted"]:
         L.append(f"{len(batch['unextracted'])} more were listed but not yet processed by the extraction job, "
                  "so they aren't counted below.")
-    L.append("Counts below come from fields a model extracted from each decision, not from a person. "
-             "The decisions summarized under \"Worth reading\" were read in full, and their quotes were checked "
-             "against the source by script.")
+    L.append("Counts below come from fields a model extracted from each decision, not from a person."
+             + (" The decisions summarized under \"Worth reading\" were read in full, and their quotes were checked "
+                "against the source by script." if results else ""))
     if st["lag_median"] is not None:
         L.append(f"EEOC posts decisions long after issuing them: the median gap here is {st['lag_median']:.0f} days, "
                  f"and {st['lag_over_year']} of {st['lag_known']} were decided more than a year before posting. "
@@ -152,9 +152,15 @@ def main() -> int:
     batch = data.new_batch(listing, decisions, state)
     DIGESTS.mkdir(exist_ok=True)
     out = DIGESTS / f"{today}.md"
-    if not batch["files"]:
-        out.write_text("NOTHING NEW: no files were listed since the last digest.\n", encoding="utf-8")
-        print("nothing new")
+    if not batch["files"] or not batch["decisions"]:
+        if out.exists():   # a rerun the same day must not overwrite that day's real digest
+            print(f"{out.name} already exists; leaving it")
+            return 0
+        note = ("no files were listed since the last digest." if not batch["files"] else
+                f"{len(batch['files'])} files were listed since the last digest but none has extracted fields yet; "
+                "they will be counted once the extraction job reaches them.")
+        out.write_text(f"NOTHING NEW: {note}\n", encoding="utf-8")
+        print("nothing new:", note)
         return 0
 
     st = statsmod.summarize(batch["decisions"], decisions, batch["listing_by_url"])
@@ -198,9 +204,13 @@ def main() -> int:
                 except Exception as e:
                     unread[row["url"]] = f"model output unusable: {e}"
                     continue
-                r["verification"] = check(texts[row["url"]], [{"quote": p["quote"], "page": p["page"]}
-                                                              for p in r["reading"]["points"]])
-                cost += r["cost_usd"]
+                cost += r["cost_usd"]   # the batch is paid for whatever happens next
+                try:
+                    r["verification"] = check(texts[row["url"]], [{"quote": p["quote"], "page": p["page"]}
+                                                                  for p in r["reading"]["points"]])
+                except Exception as e:
+                    unread[row["url"]] = f"quote check failed: {type(e).__name__}: {e}"
+                    continue
                 results[row["url"]] = r
     elif args.dry_run:
         return 0
@@ -211,10 +221,11 @@ def main() -> int:
         {"results": results, "unread": unread, "cost_usd": round(cost, 4),
          "stats": st, "picks": [p["url"] for p in picks]}, indent=1, ensure_ascii=False, default=str))
     if not (args.no_read or args.no_mark):   # tests and dry runs never mark files digested
-        state["digested_urls"] = sorted(set(state["digested_urls"]) | {r["url"] for r in batch["files"]})
+        # only files with extracted fields: the rest are counted once the extraction job reaches them
+        state["digested_urls"] = sorted(set(state["digested_urls"]) | {r["url"] for r in batch["decisions"]})
         state["last_digest"] = today
         data.save_state(state)
-    print(f"wrote {out.relative_to(ROOT)}; cost ${cost:.2f}; unread: {len(unread)}")
+    print(f"wrote {out.name}; cost ${cost:.2f}; unread: {len(unread)}")
     return 0
 
 
