@@ -190,3 +190,12 @@ def test_a_same_day_rerun_with_nothing_new_does_not_overwrite_the_real_digest(mo
     out.write_text("THE REAL DIGEST\n")
     assert _run_main(monkeypatch, tmp_path, [{"url": "https://x/old.pdf", "first_seen": "2026-11-01"}], []) == 0
     assert out.read_text() == "THE REAL DIGEST\n"
+
+
+def test_verify_accepts_a_quote_cited_on_either_page_it_appears_on():
+    import verify
+    q = "The Commission finds that the agency violated the settlement agreement in this case."
+    doc = f"[[Page 1]]\n{q}\n[[Page 2]]\n{q}"
+    assert verify.check(doc, [{"quote": q, "page": 2}])[0]["status"] == "ok"
+    assert verify.check(doc, [{"quote": q, "page": 1}])[0]["status"] == "ok"
+    assert verify.check(doc, [{"quote": q, "page": 3}])[0]["status"] == "wrong_page"
