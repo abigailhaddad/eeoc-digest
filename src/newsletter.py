@@ -3,16 +3,23 @@
     python src/newsletter.py digests/2026-11-30.json --mode dry-run --out out/
 
 Reads the digest JSON (digest.py) and the audit JSON (audit.py, digests/proof/<date>.json) and writes a
-short email: a lead with at most one number, one bullet per picked decision (agency, date, Claude's
-one-sentence headline, one quote), an "Unusual this week" list only when a rate is far from the
-all-decisions rate, a line saying Claude wrote the summaries, and one line linking to the methods page.
+short email: a lead with at most one number, one bullet per picked decision (agency, date, an outcome line
+written by code, at most one quote), an "Unusual this week" list only when a rate is far from the
+all-decisions rate, a line saying what Claude did, and one line linking to the methods page.
 
-What goes in, decided in code:
-- a headline is used only if both quote checks (verify.py in the run, audit.py on a second extraction)
-  confirmed every quote of that decision, the audit found every number in the headline in the source,
-  the model's reading agrees with the extracted "discrimination found" field, and the headline passes
-  the privacy and style checks below. Otherwise the bullet says only what the extracted fields say.
-- a quote is used only if both checks confirmed it on the cited page and it passes the privacy check.
+No Claude-written prose goes in the email. Claude's headline and its summary of the reasoning are never
+used: code cannot check a paraphrase. What goes in, decided in code:
+- the outcome line is fixed wording filled from extracted fields. What the Commission did (affirmed,
+  reversed, modified, remanded, dismissed, granted or denied reconsideration) comes from Claude's reading
+  (commission_decision, a fixed list) and is used only if it agrees with the dataset's
+  commission_changed_result, which a different model extracted; otherwise the line says only whether the
+  Commission changed the result under review. "Discrimination was found in this case" comes from the
+  dataset's discrimination_found and is left out when Claude's reading disagrees with it. Bases and relief
+  are left out: the dataset records the bases the complainant alleged (five of them), not the basis of a
+  finding, and relief only as yes/no, counting a remand or an affirmed earlier win as relief.
+- a quote is used as is, and only if both checks (verify.py in the run, audit.py on a second extraction)
+  confirmed it on the cited page and it passes the privacy check. Claude chose the passages; the first
+  one, in Claude's order, that passes is used.
 - privacy: no complainant pseudonym (read from the decision's caption), no state name, and no city that
   the decision names next to a state. Agencies are named; people and places are not.
 - style (the whole email, refused if it fails): at most one number in the lead; no digits in headings
@@ -40,8 +47,14 @@ import posts  # noqa: E402
 
 TOPIC, SLUG = "EEOC decisions", "eeoc"
 METHODS_URL = f"https://data-stories.abigailhaddad.com/{SLUG}/#how"
-CLAUDE_LINE = ("*Summaries written by Claude, an AI model, from each decision's full text. Every quote is checked "
-               "in code against the decision, on the page cited; the summaries are not checked by a person.*")
+OUTCOME_NOTE = ("Each outcome is written by code from fields that Claude, an AI model, extracted from the decision; "
+                "no person checks them.")
+QUOTE_NOTE = "Quotes were chosen by Claude and are checked word for word in code against the decision, on the page cited."
+
+
+def claude_line(quotes_used: bool) -> str:
+    return "*" + OUTCOME_NOTE + (" " + QUOTE_NOTE if quotes_used else "") + "*"
+
 FOOTER = f"*How this is made, and past editions: {METHODS_URL}*"
 
 STATES = ["Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado", "Connecticut", "Delaware", "Florida",
@@ -140,32 +153,41 @@ def privacy_problems(s: str, names: list[str], places: set[str]) -> list[str]:
 
 # ---------- one decision ----------
 
-def headline_problems(h: str) -> list[str]:
-    out = []
-    if m := PRONOUN.search(h):
-        out.append(f"pronoun {m.group(0)!r}")
-    if m := HYPE.search(h):
-        out.append(f"hype {m.group(0)!r}")
-    if m := ADVICE.search(h):
-        out.append(f"advice {m.group(0)!r}")
-    if len(h.split()) > 60:
-        out.append(f"{len(h.split())} words")
-    return out
+# what the Commission did, from Claude's reading (a fixed list), and whether that means the result changed
+DISPOSITION = {
+    "affirmed_agency": ("The Commission affirmed the decision under review.", False),
+    "reversed_agency": ("The Commission reversed the decision under review.", True),
+    "modified": ("The Commission modified the decision under review.", True),
+    "remanded": ("The Commission remanded the case.", True),
+    "dismissed": ("The Commission dismissed the appeal.", False),
+    "reconsideration_granted": ("The Commission granted the request for reconsideration.", True),
+    "reconsideration_denied": ("The Commission denied the request for reconsideration.", False),
+}
+LEAVES_IN_PLACE = {"affirmed_agency", "reconsideration_denied"}
 
 
-def facts_only(row: dict) -> str:
-    """What the extracted fields say, for a bullet with no usable headline."""
-    bits = []
-    if row.get("discrimination_found") is True:
-        bits.append("the Commission found discrimination")
-    if row.get("commission_changed_result") is True:
-        bits.append("the Commission changed the result under review")
-    if row.get("complainant_got_relief") is True:
-        bits.append("the complainant got relief")
-    if not bits:
-        return "Per the decision's extracted fields, no finding of discrimination, change of result or relief."
-    s = bits[0] if len(bits) == 1 else ", ".join(bits[:-1]) + " and " + bits[-1]
-    return "Per the decision's extracted fields, " + s + "."
+def outcome(row: dict, reading: dict | None) -> tuple[str, list[str]]:
+    """(the outcome sentence(s), notes on anything left out). Fixed wording filled from fields only."""
+    notes = []
+    changed = row.get("commission_changed_result")
+    kind = (reading or {}).get("commission_decision")
+    disp = None
+    if kind in DISPOSITION and DISPOSITION[kind][1] == changed:
+        disp = DISPOSITION[kind][0]
+    else:
+        if kind:
+            notes.append(f"disposition: Claude's '{kind}' not used (no fixed wording, or it disagrees with commission_changed_result={changed})")
+        disp = {True: "The Commission changed the result under review.",
+                False: "The Commission did not change the result under review."}.get(changed)
+        kind = None
+    found = row.get("discrimination_found") is True
+    if found and row.get("disagreement"):
+        notes.append(f"discrimination: {row['disagreement']}")
+        found = False
+    if disp and found and kind in LEAVES_IN_PLACE:
+        return disp[:-1] + ", leaving a finding of discrimination in place.", notes
+    parts = [x for x in (disp, "Discrimination was found in this case." if found else None) if x]
+    return (" ".join(parts) or "The extracted fields record no outcome for this decision."), notes
 
 
 def bullet(row: dict, res: dict | None, audit_u: dict | None, text: str | None) -> tuple[list[str], dict]:
@@ -174,47 +196,40 @@ def bullet(row: dict, res: dict | None, audit_u: dict | None, text: str | None) 
     names = caption_names(text) if text else []
     places = place_names(text) if text else set()
     log["pseudonym_words"] = len(names)
-    head, quote = None, None
+    out, notes = outcome(row, res["reading"] if res else None)
+    log["held_back"] += notes
+    if p := privacy_problems(out, names, places):   # fixed wording; a failure here is a bug
+        log["held_back"].append("outcome: " + "; ".join(p))
+        out = "The outcome line was held back by the privacy check."
+    quote = None
     if not res:
-        log["held_back"].append("no summary (not read)")
+        log["held_back"].append("quote: decision not read")
     elif text is None:
-        log["held_back"].append("decision text unavailable for the privacy check")
+        log["held_back"].append("quote: decision text unavailable for the privacy check")
     elif not audit_u or audit_u.get("error"):
-        log["held_back"].append("audit did not run for this decision")
+        log["held_back"].append("quote: audit did not run for this decision")
     else:
-        r = res["reading"]
+        points = res["reading"]["points"]
         pipe = [v["status"] for v in res["verification"]]
         aud = audit_u.get("quotes", [])
-        all_ok = len(aud) == len(pipe) == len(r["points"]) and all(p == "ok" for p in pipe) and all(a == "ok" for a in aud)
-        h = " ".join(r["headline"].split())
-        nums_bad = [t for t in audit_u.get("numbers_missing", []) if t in h]
-        probs = headline_problems(h) + privacy_problems(h, names, places)
-        if not all_ok:
-            log["held_back"].append("headline: not every quote confirmed by both checks")
-        elif nums_bad:
-            log["held_back"].append(f"headline: numbers not found in source {nums_bad}")
-        elif row.get("disagreement"):
-            log["held_back"].append(f"headline: {row['disagreement']}")
-        elif probs:
-            log["held_back"].append("headline: " + "; ".join(probs))
+        if not len(aud) == len(pipe) == len(points):
+            log["held_back"].append("quote: check results do not line up with the quotes")
         else:
-            head = h
-        for p, pv, av in zip(r["points"], pipe, aud):
-            q = " ".join(p["quote"].split())
-            if pv == "ok" and av == "ok" and not privacy_problems(q, names, places):
-                quote = (q, p["page"])
-                break
-        if quote is None:
-            log["held_back"].append("quote: none confirmed by both checks and clear of names and places")
-    no = row.get("numbers") or "decision"
-    link = f"[{'No. ' + no if row.get('numbers') else 'Decision'}]({row['url'].replace(' ', '%20')})"
+            for p, pv, av in zip(points, pipe, aud):
+                q = " ".join(p["quote"].split())
+                if pv == "ok" and av == "ok" and not privacy_problems(q, names, places):
+                    quote = (q, p["page"])
+                    break
+            if quote is None:
+                log["held_back"].append("quote: none confirmed by both checks and clear of names and places")
+    link = f"[{'No. ' + row['numbers'] if row.get('numbers') else 'Decision'}]({row['url'].replace(' ', '%20')})"
     when = short_date(row.get("decision_date"))
     lead = f"- **{row.get('agency') or 'Agency not stated'}**" + (f", decided {when}" if when else "") + ": "
-    lines = [lead + (head if head else facts_only(row)) + " " + link]
-    if head and quote:
+    lines = [lead + out + " " + link]
+    if quote:
         lines.append(f"  > “{quote[0]}” (p. {quote[1]})")
-    log["used_headline"] = head is not None
-    log["used_quote"] = bool(head and quote)
+    log["outcome"] = out
+    log["used_quote"] = quote is not None
     return lines, log
 
 
@@ -254,7 +269,7 @@ def lead(d: dict, week: dt.date) -> str:
     return s
 
 
-def style_problems(subj: str, body: str, claude_used: bool) -> list[str]:
+def style_problems(subj: str, body: str, has_picks: bool, quotes_used: bool) -> list[str]:
     out = []
     if re.search(r"\d", DATE_IN_SUBJECT.sub("", subj)):
         out.append(f"subject has a number besides the dates: {subj!r}")
@@ -273,8 +288,10 @@ def style_problems(subj: str, body: str, claude_used: bool) -> list[str]:
         out.append("last line is not the methods link")
     if body.count("data-stories.abigailhaddad.com") != 1:
         out.append("expected exactly one link to the hub")
-    if claude_used != (CLAUDE_LINE in body):
-        out.append("Claude line present without Claude text, or missing with it")
+    want = claude_line(quotes_used) if has_picks else None
+    lines = [ln for ln in body.splitlines() if OUTCOME_NOTE in ln]
+    if lines != ([want] if want else []):
+        out.append("the line saying what Claude did is missing, repeated or wrong for this email")
     return out
 
 
@@ -300,11 +317,12 @@ def build(d: dict, audit: dict | None, text_of) -> dict:
     unusual = notable(d["stats"])
     if unusual:
         lines += ["", "## Unusual this week", ""] + unusual
-    claude_used = any(lg.get("used_headline") for lg in logs)
-    lines += [""] + ([CLAUDE_LINE, ""] if claude_used else []) + [FOOTER]
+    has_picks = bool(d.get("pick_rows"))
+    quotes_used = any(lg.get("used_quote") for lg in logs)
+    lines += [""] + ([claude_line(quotes_used), ""] if has_picks else []) + [FOOTER]
     body = "\n".join(lines) + "\n"
     subj = subject(week)
-    probs = style_problems(subj, body, claude_used)
+    probs = style_problems(subj, body, has_picks, quotes_used)
     every_name = []
     for row in d.get("pick_rows", []):
         try:
@@ -312,7 +330,7 @@ def build(d: dict, audit: dict | None, text_of) -> dict:
         except Exception:
             pass
     probs += [f"privacy: {p}" for p in privacy_problems(body, every_name, set())
-              if not p.startswith("state")]   # agency names may hold a state; Claude text was checked above
+              if not p.startswith("state")]   # agency names may hold a state; quotes were checked above
     return {"subject": subj, "body": body, "week": week.isoformat(), "log": logs, "problems": probs}
 
 
@@ -336,7 +354,7 @@ def main(argv=None) -> int:
     proof = a.proof or a.digest_json.parent / "proof" / (a.digest_json.stem + ".json")
     audit = json.loads(proof.read_text()) if proof.exists() else None
     if audit is None:
-        print(f"no audit JSON at {proof}: every summary is held back", file=sys.stderr)
+        print(f"no audit JSON at {proof}: every quote is held back", file=sys.stderr)
     from text import decision_text
     e = build(d, audit, decision_text)
     a.out.mkdir(parents=True, exist_ok=True)
