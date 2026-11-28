@@ -48,8 +48,9 @@ import posts  # noqa: E402
 TOPIC, SLUG = "EEOC decisions", "eeoc"
 METHODS_URL = f"https://data-stories.abigailhaddad.com/{SLUG}/#how"
 # The last line, and the only one about how the email is made: what Claude and code do is on the methods page.
-FOOTER = f"Written with Claude. [How this is made]({METHODS_URL})"   # any week with a decision Claude read
-FOOTER_NO_CLAUDE = f"[How this is made]({METHODS_URL})"
+REPO = "https://github.com/abigailhaddad/eeoc-digest"   # the one place the repo URL is written
+FOOTER = f"Written with Claude. [How this is made]({METHODS_URL}) · [Code]({REPO})"   # any week with a decision Claude read
+FOOTER_NO_CLAUDE = f"[How this is made]({METHODS_URL}) · [Code]({REPO})"
 
 
 def footer(has_picks: bool) -> str:

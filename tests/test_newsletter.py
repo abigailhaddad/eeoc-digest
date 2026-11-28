@@ -64,7 +64,8 @@ def test_clean_week_bullet_is_code_written_outcome_plus_checked_quote():
                               "(https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2025003782%20DEC.pdf)")
     assert "> “We find the memorandum was per se interference.” (p. 2)" in e["body"]
     assert e["body"].rstrip().splitlines()[-1] == N.FOOTER == (
-        "Written with Claude. [How this is made](https://data-stories.abigailhaddad.com/eeoc/#how)")
+        "Written with Claude. [How this is made](https://data-stories.abigailhaddad.com/eeoc/#how)"
+        " · [Code](https://github.com/abigailhaddad/eeoc-digest)")
     assert e["body"].count("Claude") == 1 and "past editions" not in e["body"]   # one short footer line, nothing else
 
 
@@ -185,7 +186,8 @@ def test_footer_must_be_the_one_short_line():
     assert N.style_problems(e["subject"], e["body"].replace(N.FOOTER, long_footer), True, True)
     extra_note = e["body"].replace(N.FOOTER, "*Quotes were chosen by Claude.*\n\n" + N.FOOTER)
     assert N.style_problems(e["subject"], extra_note, True, True)
-    assert N.footer(False) == "[How this is made](https://data-stories.abigailhaddad.com/eeoc/#how)"
+    assert N.footer(False) == ("[How this is made](https://data-stories.abigailhaddad.com/eeoc/#how)"
+                               " · [Code](https://github.com/abigailhaddad/eeoc-digest)")
 
 
 def test_unusual_section_only_when_far_from_overall_rate():
