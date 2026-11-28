@@ -63,8 +63,9 @@ def test_clean_week_bullet_is_code_written_outcome_plus_checked_quote():
                               "decision under review. Discrimination was found in this case. [No. 2025003782]"
                               "(https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2025003782%20DEC.pdf)")
     assert "> “We find the memorandum was per se interference.” (p. 2)" in e["body"]
-    assert N.claude_line(True) in e["body"]
-    assert e["body"].rstrip().splitlines()[-1] == N.FOOTER
+    assert e["body"].rstrip().splitlines()[-1] == N.FOOTER == (
+        "Written with Claude. [How this is made](https://data-stories.abigailhaddad.com/eeoc/#how)")
+    assert e["body"].count("Claude") == 1 and "past editions" not in e["body"]   # one short footer line, nothing else
 
 
 def test_no_claude_prose_ever_reaches_the_email():
@@ -80,7 +81,7 @@ def test_no_claude_prose_ever_reaches_the_email():
             rest = ln.split(": ", 1)[1].rsplit(" [No. ", 1)[0]
             assert rest in wordings or rest.replace(" Discrimination was found in this case.", "") in wordings, rest
         elif ln.strip() and not ln.lstrip().startswith(">"):
-            assert ln in (N.lead(d, N.edition_week(d)), N.claude_line(True), N.FOOTER), ln
+            assert ln in (N.lead(d, N.edition_week(d)), N.FOOTER), ln
 
 
 def test_every_disposition_has_fixed_wording_and_a_matching_changed_flag():
@@ -142,7 +143,7 @@ def test_quote_naming_pseudonym_or_place_is_dropped_outcome_kept():
         e = built(week(quote=q))
         assert q not in e["body"] and ">" not in e["body"], q
         assert "The Commission modified the decision under review." in e["body"]
-        assert N.claude_line(False) in e["body"] and N.QUOTE_NOTE not in e["body"]
+        assert e["body"].rstrip().splitlines()[-1] == N.FOOTER
         assert e["problems"] == []
 
 
@@ -150,7 +151,6 @@ def test_quote_used_only_if_both_checks_confirmed_it():
     for kw in ({"pipe": "not_found"}, {"aud": "wrong_page"}):
         e = built(week(**kw))
         assert ">" not in e["body"], kw
-        assert N.QUOTE_NOTE not in e["body"]
 
 
 def test_first_confirmed_quote_in_claudes_order_is_used():
@@ -167,7 +167,7 @@ def test_no_audit_means_no_quote_but_outcome_still_written():
     e = N.build(d, None, lambda url: TEXT)
     assert ">" not in e["body"] and e["problems"] == []
     assert "The Commission modified the decision under review." in e["body"]
-    assert N.claude_line(False) in e["body"]
+    assert e["body"].rstrip().splitlines()[-1] == N.FOOTER
 
 
 def test_not_read_falls_back_to_the_dataset_fields():
@@ -178,10 +178,14 @@ def test_not_read_falls_back_to_the_dataset_fields():
     assert ">" not in e["body"] and e["problems"] == []
 
 
-def test_claude_line_must_match_what_was_used():
+def test_footer_must_be_the_one_short_line():
     e = built(week())
-    assert N.style_problems(e["subject"], e["body"].replace(N.claude_line(True), N.claude_line(False)), True, True)
-    assert N.style_problems(e["subject"], e["body"], True, False)
+    assert N.style_problems(e["subject"], e["body"].replace(N.FOOTER, N.FOOTER_NO_CLAUDE), True, True)
+    long_footer = "*How this is made, and past editions: " + N.METHODS_URL + "*"
+    assert N.style_problems(e["subject"], e["body"].replace(N.FOOTER, long_footer), True, True)
+    extra_note = e["body"].replace(N.FOOTER, "*Quotes were chosen by Claude.*\n\n" + N.FOOTER)
+    assert N.style_problems(e["subject"], extra_note, True, True)
+    assert N.footer(False) == "[How this is made](https://data-stories.abigailhaddad.com/eeoc/#how)"
 
 
 def test_unusual_section_only_when_far_from_overall_rate():

@@ -34,7 +34,8 @@ def test_page_shape_and_links():
     first, rest = PAGE.read_text(encoding="utf-8").split("\n\n", 1)
     assert "\n" not in first
     for b in rest.strip().splitlines():
-        assert b.startswith("- ") and "](https://" in b, b
+        assert b.startswith("- ") and ("](https://" in b or b.startswith("- Caveat: ")), b   # a caveat needs no link
+    assert sum(b.startswith("- Caveat: ") for b in rest.splitlines()) <= 2
     for f in re.findall(r"blob/main/(\S+?)\)", rest):
         assert (ROOT / f).exists(), f
 

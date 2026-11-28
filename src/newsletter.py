@@ -5,7 +5,7 @@
 Reads the digest JSON (digest.py) and the audit JSON (audit.py, digests/proof/<date>.json) and writes a
 short email: a lead with at most one number, one bullet per picked decision (agency, date, an outcome line
 written by code, at most one quote), an "Unusual this week" list only when a rate is far from the
-all-decisions rate, a line saying what Claude did, and one line linking to the methods page.
+all-decisions rate, and one footer line: "Written with Claude. [How this is made](...)".
 
 No Claude-written prose goes in the email. Claude's headline and its summary of the reasoning are never
 used: code cannot check a paraphrase. What goes in, decided in code:
@@ -24,7 +24,7 @@ used: code cannot check a paraphrase. What goes in, decided in code:
   the decision names next to a state. Agencies are named; people and places are not.
 - style (the whole email, refused if it fails): at most one number in the lead; no digits in headings
   and none in the subject apart from the dates; no he/she outside quotes; no hype or reader advice;
-  the methods link is the last line.
+  the footer is the last line and the only mention of Claude.
 
 --mode dry-run (default) writes out/<week>_eeoc.md only. draft saves a Buttondown draft; send sends to
 the topic's subscribers (topic-mail). --example labels the draft "[Example]" with its own edition id so
@@ -47,15 +47,13 @@ import posts  # noqa: E402
 
 TOPIC, SLUG = "EEOC decisions", "eeoc"
 METHODS_URL = f"https://data-stories.abigailhaddad.com/{SLUG}/#how"
-OUTCOME_NOTE = ("Each outcome is written by code from fields that Claude, an AI model, extracted from the decision; "
-                "no person checks them.")
-QUOTE_NOTE = "Quotes were chosen by Claude and are checked word for word in code against the decision, on the page cited."
+# The last line, and the only one about how the email is made: what Claude and code do is on the methods page.
+FOOTER = f"Written with Claude. [How this is made]({METHODS_URL})"   # any week with a decision Claude read
+FOOTER_NO_CLAUDE = f"[How this is made]({METHODS_URL})"
 
 
-def claude_line(quotes_used: bool) -> str:
-    return "*" + OUTCOME_NOTE + (" " + QUOTE_NOTE if quotes_used else "") + "*"
-
-FOOTER = f"*How this is made, and past editions: {METHODS_URL}*"
+def footer(has_picks: bool) -> str:
+    return FOOTER if has_picks else FOOTER_NO_CLAUDE
 
 STATES = ["Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado", "Connecticut", "Delaware", "Florida",
           "Georgia", "Hawaii", "Idaho", "Illinois", "Indiana", "Iowa", "Kansas", "Kentucky", "Louisiana", "Maine",
@@ -284,14 +282,12 @@ def style_problems(subj: str, body: str, has_picks: bool, quotes_used: bool) -> 
     for name, rx in (("pronoun", PRONOUN), ("hype", HYPE), ("advice", ADVICE)):
         if m := rx.search(prose):
             out.append(f"{name} outside quotes: {m.group(0)!r}")
-    if body.rstrip().splitlines()[-1] != FOOTER:
-        out.append("last line is not the methods link")
+    if body.rstrip().splitlines()[-1] != footer(has_picks):
+        out.append("last line is not the one-line footer")
     if body.count("data-stories.abigailhaddad.com") != 1:
         out.append("expected exactly one link to the hub")
-    want = claude_line(quotes_used) if has_picks else None
-    lines = [ln for ln in body.splitlines() if OUTCOME_NOTE in ln]
-    if lines != ([want] if want else []):
-        out.append("the line saying what Claude did is missing, repeated or wrong for this email")
+    if body.count("Claude") != (1 if has_picks else 0):
+        out.append("Claude is named outside the footer, or the footer is wrong for this email")
     return out
 
 
@@ -319,7 +315,7 @@ def build(d: dict, audit: dict | None, text_of) -> dict:
         lines += ["", "## Unusual this week", ""] + unusual
     has_picks = bool(d.get("pick_rows"))
     quotes_used = any(lg.get("used_quote") for lg in logs)
-    lines += [""] + ([claude_line(quotes_used), ""] if has_picks else []) + [FOOTER]
+    lines += ["", footer(has_picks)]
     body = "\n".join(lines) + "\n"
     subj = subject(week)
     probs = style_problems(subj, body, has_picks, quotes_used)

@@ -7,3 +7,5 @@ Federal-sector appeals decisions that first appeared on EEOC's decisions listing
 - Quote checks: word for word against the decision, then again against a second download and extraction ([verify.py](https://github.com/abigailhaddad/eeoc-digest/blob/main/src/verify.py), [audit.py](https://github.com/abigailhaddad/eeoc-digest/blob/main/src/audit.py))
 - Privacy checks: pseudonyms, states and cities kept out of the email ([newsletter.py](https://github.com/abigailhaddad/eeoc-digest/blob/main/src/newsletter.py))
 - Unusual this week: the week's rates compared with all decisions in the dataset (counts in [stats.py](https://github.com/abigailhaddad/eeoc-digest/blob/main/src/stats.py), cutoffs in [newsletter.py](https://github.com/abigailhaddad/eeoc-digest/blob/main/src/newsletter.py))
+- Caveat: no person checks the outcome lines against the decision; read the decision before relying on one.
+- Caveat: the fields are extracted by a model, so a decision can be listed or left out because of an extraction error.
