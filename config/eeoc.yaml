@@ -1,4 +1,4 @@
-# Model, prompts and settings for the EEOC decisions digest. read.py and digest.py load this file.
+# Model, prompts, settings and email text for the EEOC digest. read.py, digest.py and newsletter.py load this file.
 # Which decisions are read is a fixed score in src/pick.py, not a prompt; decisions_read_per_week is the most
 # read in full (digest.py --k overrides it). instructions: {file_name}, {agency} and {text} are filled per decision.
 model: claude-opus-5-5
@@ -30,3 +30,42 @@ prompts:
     <decision>
     {text}
     </decision>
+# text: every word of the "EEOC decisions" email, all written by code (src/newsletter.py fills the {placeholders}).
+#   tag            the Buttondown tag, exactly (topic-mail sends to it; posts/eeoc/*.md front matter carries it)
+#   dispositions   commission_decision (Claude's reading, a fixed list) -> the outcome sentence; whether each one
+#                  changes the result under review is in newsletter.py (DISPOSITION_CHANGES)
+text:
+  tag: EEOC decisions
+  subject: "EEOC decisions: week of {week}"
+  lead: "EEOC posted {n} federal-sector appeals decisions {when}."
+  lead_this_week: this week
+  lead_since_last: since the last edition
+  lead_picks: " Below are the ones where the Commission found discrimination, changed the result under review, or gave the complainant relief, according to fields extracted from each decision."
+  lead_no_picks: " In none of them, according to fields extracted from each decision, did the Commission find discrimination, change the result under review, or give the complainant relief."
+  dispositions:
+    affirmed_agency: The Commission affirmed the decision under review.
+    reversed_agency: The Commission reversed the decision under review.
+    modified: The Commission modified the decision under review.
+    remanded: The Commission remanded the case.
+    dismissed: The Commission dismissed the appeal.
+    reconsideration_granted: The Commission granted the request for reconsideration.
+    reconsideration_denied: The Commission denied the request for reconsideration.
+  changed: The Commission changed the result under review.
+  not_changed: The Commission did not change the result under review.
+  finding_left_in_place: ", leaving a finding of discrimination in place."
+  discrimination_found: Discrimination was found in this case.
+  no_outcome: The extracted fields record no outcome for this decision.
+  outcome_held_back: The outcome line was held back by the privacy check.
+  agency_not_stated: Agency not stated
+  decided: ", decided {date}"
+  link_numbered: "No. {numbers}"
+  link_unnumbered: Decision
+  quote: "  > “{quote}” (p. {page})"
+  more_one: "One more decision met the same rule but was not read; the cap is {cap} a week."
+  more_many: "{n} more decisions met the same rule but were not read; the cap is {cap} a week."
+  unusual_heading: "## Unusual this week"
+  unusual_line: "- {what} in {c} of the {n} decisions, against {rate} of all {n_all} decisions since 2025."
+  unusual_telework: telework came up
+  unusual_basis: "{basis} was cited as a basis"
+  written_with_claude: "Written with Claude. "
+  footer: "[How this is made]({methods_url}) · [Code]({repo})"

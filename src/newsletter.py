@@ -1,11 +1,11 @@
-"""Turn a week's digest into the "EEOC decisions" email of the Federal Data Stories newsletter.
+"""Turn a week's digest into the EEOC email of the Federal Data Stories newsletter.
 
     python src/newsletter.py digests/2026-11-30.json --mode dry-run --out out/
 
-Reads the digest JSON (digest.py) and the audit JSON (audit.py, digests/proof/<date>.json) and writes a
+Every word of the email is in config/eeoc.yaml (text:). Reads the digest JSON (digest.py) and the audit JSON (audit.py, digests/proof/<date>.json) and writes a
 short email: a lead with at most one number, one bullet per picked decision (agency, date, an outcome line
 written by code, at most one quote), an "Unusual this week" list only when a rate is far from the
-all-decisions rate, and one footer line: "Written with Claude. [How this is made](...)".
+all-decisions rate, and one footer line (text.written_with_claude + text.footer).
 
 No Claude-written prose goes in the email. Claude's headline and its summary of the reasoning are never
 used: code cannot check a paraphrase. What goes in, decided in code:
@@ -13,7 +13,7 @@ used: code cannot check a paraphrase. What goes in, decided in code:
   reversed, modified, remanded, dismissed, granted or denied reconsideration) comes from Claude's reading
   (commission_decision, a fixed list) and is used only if it agrees with the dataset's
   commission_changed_result, which a different model extracted; otherwise the line says only whether the
-  Commission changed the result under review. "Discrimination was found in this case" comes from the
+  Commission changed the result under review. The discrimination sentence comes from the
   dataset's discrimination_found and is left out when Claude's reading disagrees with it. Bases and relief
   are left out: the dataset records the bases the complainant alleged (five of them), not the basis of a
   finding, and relief only as yes/no, counting a remand or an affirmed earlier win as relief.
@@ -44,13 +44,15 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
 import posts  # noqa: E402
+import yaml  # noqa: E402
 
-TOPIC, SLUG = "EEOC decisions", "eeoc"
+T = yaml.safe_load((ROOT / "config" / "eeoc.yaml").read_text(encoding="utf-8"))["text"]   # every word of the email
+TOPIC, SLUG = T["tag"], "eeoc"
 METHODS_URL = f"https://data-stories.abigailhaddad.com/{SLUG}/#how"
 # The last line, and the only one about how the email is made: what Claude and code do is on the methods page.
 REPO = "https://github.com/abigailhaddad/eeoc-digest"   # the one place the repo URL is written
-FOOTER = f"Written with Claude. [How this is made]({METHODS_URL}) · [Code]({REPO})"   # any week with a decision Claude read
-FOOTER_NO_CLAUDE = f"[How this is made]({METHODS_URL}) · [Code]({REPO})"
+FOOTER_NO_CLAUDE = T["footer"].format(methods_url=METHODS_URL, repo=REPO)
+FOOTER = T["written_with_claude"] + FOOTER_NO_CLAUDE   # any week with a decision Claude read
 
 
 def footer(has_picks: bool) -> str:
@@ -103,7 +105,7 @@ def short_week(start: dt.date) -> str:
 
 
 def subject(week: dt.date) -> str:
-    return f"EEOC decisions: week of {short_week(week)}"
+    return T["subject"].format(week=short_week(week))
 
 
 # ---------- privacy ----------
@@ -153,15 +155,9 @@ def privacy_problems(s: str, names: list[str], places: set[str]) -> list[str]:
 # ---------- one decision ----------
 
 # what the Commission did, from Claude's reading (a fixed list), and whether that means the result changed
-DISPOSITION = {
-    "affirmed_agency": ("The Commission affirmed the decision under review.", False),
-    "reversed_agency": ("The Commission reversed the decision under review.", True),
-    "modified": ("The Commission modified the decision under review.", True),
-    "remanded": ("The Commission remanded the case.", True),
-    "dismissed": ("The Commission dismissed the appeal.", False),
-    "reconsideration_granted": ("The Commission granted the request for reconsideration.", True),
-    "reconsideration_denied": ("The Commission denied the request for reconsideration.", False),
-}
+DISPOSITION_CHANGES = {"affirmed_agency": False, "reversed_agency": True, "modified": True, "remanded": True,
+                       "dismissed": False, "reconsideration_granted": True, "reconsideration_denied": False}
+DISPOSITION = {k: (T["dispositions"][k], changes) for k, changes in DISPOSITION_CHANGES.items()}   # wording: config/eeoc.yaml
 LEAVES_IN_PLACE = {"affirmed_agency", "reconsideration_denied"}
 
 
@@ -176,17 +172,16 @@ def outcome(row: dict, reading: dict | None) -> tuple[str, list[str]]:
     else:
         if kind:
             notes.append(f"disposition: Claude's '{kind}' not used (no fixed wording, or it disagrees with commission_changed_result={changed})")
-        disp = {True: "The Commission changed the result under review.",
-                False: "The Commission did not change the result under review."}.get(changed)
+        disp = {True: T["changed"], False: T["not_changed"]}.get(changed)
         kind = None
     found = row.get("discrimination_found") is True
     if found and row.get("disagreement"):
         notes.append(f"discrimination: {row['disagreement']}")
         found = False
     if disp and found and kind in LEAVES_IN_PLACE:
-        return disp[:-1] + ", leaving a finding of discrimination in place.", notes
-    parts = [x for x in (disp, "Discrimination was found in this case." if found else None) if x]
-    return (" ".join(parts) or "The extracted fields record no outcome for this decision."), notes
+        return disp[:-1] + T["finding_left_in_place"], notes
+    parts = [x for x in (disp, T["discrimination_found"] if found else None) if x]
+    return (" ".join(parts) or T["no_outcome"]), notes
 
 
 def bullet(row: dict, res: dict | None, audit_u: dict | None, text: str | None) -> tuple[list[str], dict]:
@@ -199,7 +194,7 @@ def bullet(row: dict, res: dict | None, audit_u: dict | None, text: str | None) 
     log["held_back"] += notes
     if p := privacy_problems(out, names, places):   # fixed wording; a failure here is a bug
         log["held_back"].append("outcome: " + "; ".join(p))
-        out = "The outcome line was held back by the privacy check."
+        out = T["outcome_held_back"]
     quote = None
     if not res:
         log["held_back"].append("quote: decision not read")
@@ -221,12 +216,13 @@ def bullet(row: dict, res: dict | None, audit_u: dict | None, text: str | None) 
                     break
             if quote is None:
                 log["held_back"].append("quote: none confirmed by both checks and clear of names and places")
-    link = f"[{'No. ' + row['numbers'] if row.get('numbers') else 'Decision'}]({row['url'].replace(' ', '%20')})"
+    label = T["link_numbered"].format(numbers=row["numbers"]) if row.get("numbers") else T["link_unnumbered"]
+    link = f"[{label}]({row['url'].replace(' ', '%20')})"
     when = short_date(row.get("decision_date"))
-    lead = f"- **{row.get('agency') or 'Agency not stated'}**" + (f", decided {when}" if when else "") + ": "
+    lead = f"- **{row.get('agency') or T['agency_not_stated']}**" + (T["decided"].format(date=when) if when else "") + ": "
     lines = [lead + out + " " + link]
     if quote:
-        lines.append(f"  > “{quote[0]}” (p. {quote[1]})")
+        lines.append(T["quote"].format(quote=quote[0], page=quote[1]))
     log["outcome"] = out
     log["used_quote"] = quote is not None
     return lines, log
@@ -240,9 +236,9 @@ def notable(st: dict) -> list[str]:
     n, n_all = st["n"], st["n_all"]
     rows = [(label, c, c_all) for label, c, c_all in st.get("outcomes", [])]
     if "telework_all" in st:
-        rows.append(("telework came up", st["telework"], st["telework_all"]))
+        rows.append((T["unusual_telework"], st["telework"], st["telework_all"]))
     for (label, c), (_, c_all) in zip(st.get("bases", []), st.get("bases_all", [])):
-        rows.append((f"{label} was cited as a basis", c, c_all))
+        rows.append((T["unusual_basis"].format(basis=label), c, c_all))
     out = []
     for label, c, c_all in rows:
         if not n or not n_all:
@@ -250,22 +246,14 @@ def notable(st: dict) -> list[str]:
         exp = c_all / n_all * n
         if (c >= 3 and c >= 2 * exp) or (exp >= 5 and c <= exp / 2):
             what = label[0].upper() + label[1:]
-            out.append(f"- {what} in {c} of the {n} decisions, against {c_all / n_all:.0%} of all "
-                       f"{n_all:,} decisions since 2025.")
+            out.append(T["unusual_line"].format(what=what, c=c, n=n, rate=f"{c_all / n_all:.0%}", n_all=f"{n_all:,}"))
     return out
 
 
 def lead(d: dict, week: dt.date) -> str:
     st = d["stats"]
-    when = "this week" if d["first_seen_min"] >= week.isoformat() else "since the last edition"
-    s = f"EEOC posted {st['n']} federal-sector appeals decisions {when}."
-    if d.get("pick_rows"):
-        s += (" Below are the ones where the Commission found discrimination, changed the result under review, "
-              "or gave the complainant relief, according to fields extracted from each decision.")
-    else:
-        s += (" In none of them, according to fields extracted from each decision, did the Commission find "
-              "discrimination, change the result under review, or give the complainant relief.")
-    return s
+    when = T["lead_this_week"] if d["first_seen_min"] >= week.isoformat() else T["lead_since_last"]
+    return T["lead"].format(n=st["n"], when=when) + (T["lead_picks"] if d.get("pick_rows") else T["lead_no_picks"])
 
 
 def style_problems(subj: str, body: str, has_picks: bool, quotes_used: bool) -> list[str]:
@@ -308,12 +296,10 @@ def build(d: dict, audit: dict | None, text_of) -> dict:
         logs.append(log)
     extra = d.get("n_scoring", 0) - len(d.get("pick_rows", []))
     if extra > 0:
-        more = "One more decision" if extra == 1 else f"{extra} more decisions"
-        lines += ["", f"{more} met the same rule but {'was' if extra == 1 else 'were'} not read; "
-                      f"the cap is {len(d['pick_rows'])} a week."]
+        lines += ["", (T["more_one"] if extra == 1 else T["more_many"]).format(n=extra, cap=len(d["pick_rows"]))]
     unusual = notable(d["stats"])
     if unusual:
-        lines += ["", "## Unusual this week", ""] + unusual
+        lines += ["", T["unusual_heading"], ""] + unusual
     has_picks = bool(d.get("pick_rows"))
     quotes_used = any(lg.get("used_quote") for lg in logs)
     lines += ["", footer(has_picks)]
