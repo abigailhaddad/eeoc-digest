@@ -35,7 +35,7 @@ import stats as statsmod  # noqa: E402
 from text import decision_text  # noqa: E402
 from verify import check  # noqa: E402
 
-MODEL, EFFORT = "claude-opus-5-5", "high"
+MODEL, EFFORT = read.CONFIG["model"], read.CONFIG["effort"]   # config/eeoc.yaml
 EST_OUTPUT_PER_REQUEST = 4000
 DIGESTS = ROOT / "digests"
 
@@ -175,7 +175,7 @@ def pick_row(row: dict, batch: dict, results: dict) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--k", type=int, default=8, help="most decisions to read in full")
+    ap.add_argument("--k", type=int, default=read.CONFIG["decisions_read_per_week"], help="most decisions to read in full")
     ap.add_argument("--cap", type=float, default=3.0, help="max estimated cost in USD")
     ap.add_argument("--dry-run", action="store_true", help="count tokens and cost, submit nothing")
     ap.add_argument("--no-read", action="store_true", help="counts and picks only; no model, nothing marked digested")

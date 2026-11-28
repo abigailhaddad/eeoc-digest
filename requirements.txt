@@ -4,3 +4,4 @@ pyarrow
 anthropic
 pydantic
 topic-mail @ git+https://github.com/abigailhaddad/topic-mail@dcd7fd5
+pyyaml

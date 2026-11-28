@@ -13,9 +13,11 @@ from pathlib import Path
 from typing import Literal
 
 import anthropic
+import yaml
 from pydantic import BaseModel
 
 ROOT = Path(__file__).resolve().parent.parent
+CONFIG = yaml.safe_load((ROOT / "config" / "eeoc.yaml").read_text(encoding="utf-8"))   # model, prompts, settings
 
 # $ per million tokens, from the Claude API pricing table (cached 2026-10-06). Batch is 50%.
 PRICES = {"claude-opus-5-5": (4.00, 20.00), "claude-sonnet-5-5": (2.00, 10.00), "claude-haiku-5-5": (0.10, 0.50)}
@@ -73,30 +75,9 @@ SCHEMA = {
     },
 }
 
-SYSTEM = """You read decisions of the U.S. Equal Employment Opportunity Commission (EEOC) on federal-sector appeals, for readers who work with or represent federal employees and who will not read the decision themselves. Describe what the decision says and does, in plain language, without editorializing about whether it is right.
+SYSTEM = CONFIG["prompts"]["system"]
 
-EEOC replaces complainants' names with random pseudonyms. Never repeat one: say "the complainant". Name the agency and refer to officials by title.
-
-These summaries will be published in a newsletter, so do not make the complainant identifiable. Describe the complainant's job in general terms (for example "a dental assistant at a VA medical center" or "a Postal Service letter carrier") and leave out the facility's name, city and state, the exact unit, and dates of birth or hire. Keep what matters to the legal point: the agency, the type of job, the bases alleged, and what happened. Verbatim quotes are copied exactly as written.
-
-In your own words (everything except the verbatim quotes), never use he, she, him, her, his or hers for anyone: say "the complainant" or the official's title, and repeat the noun if needed."""
-
-INSTRUCTIONS = """Decision file: {file_name}
-Agency (from our records): {agency}
-
-Read the whole decision below and return:
-
-- headline: one plain sentence of at most 40 words saying what the Commission decided and why it matters, with no names, no place names and no he/she. Put anything unusual about the case first.
-- what_happened: two or three sentences: what the complainant alleged, what the agency or administrative judge did, and what the Commission decided.
-- commission_decision: how the Commission disposed of the appeal or request.
-- discrimination: "found" if the Commission, or a decision it leaves in place, found discrimination in this case (even if the finding came earlier and this decision deals with remedies or compliance); "not_found" if it found none; "not_reached" if the decision turns on procedure and never reaches the merits.
-- relief: what the decision gives the complainant (back pay, a remand, fees, training for officials and so on), or "none".
-- points: the two to four things most worth knowing, most important first: the holding, the reasoning that decided it, remedies ordered, anything unusual. For each, an EXACT verbatim quote of one to three sentences copied character for character, not combining text from two places and not crossing a [[Page N]] marker, and page = the number in the last [[Page N]] marker before the quote.
-- not_stated: up to three things a reader would want that the decision does not say (for example the amount of damages).
-
-<decision>
-{text}
-</decision>"""
+INSTRUCTIONS = CONFIG["prompts"]["instructions"]
 
 
 def build_request(row: dict, text: str, model: str, effort: str) -> dict:
