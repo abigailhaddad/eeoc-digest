@@ -87,6 +87,7 @@ def audit(raw: dict) -> tuple[str, dict]:
          "Numbers listed as 'not found in source' may be written differently in the decision and need a human look.", ""]
     stats = dict(quotes=0, ok=0, wrong_page=0, not_found=0, too_short=0, nums_unmatched=0,
                  pipeline_disagree=0, errors=0)
+    per_url = {}   # url -> {"quotes": [audit status per point], "numbers_missing": [...], "error": str}
     for url, res in raw["results"].items():
         r = res["reading"]
         L += ["", f"## {r['headline'][:110]}", f"Source: {url}"]
@@ -95,12 +96,15 @@ def audit(raw: dict) -> tuple[str, dict]:
         except Exception as e:   # never silently skipped
             stats["errors"] += 1
             L.append(f"- ❌ could not re-fetch the source for audit: {type(e).__name__}: {e}")
+            per_url[url] = {"quotes": [], "numbers_missing": [], "error": f"{type(e).__name__}: {e}"}
             continue
+        per_url[url] = {"quotes": [], "numbers_missing": [], "error": ""}
         L.append(f"Source re-extracted with pdfminer: {len(src.pages)} page(s).")
         for p, v in zip(r["points"], res["verification"]):
             status, found, excerpt = src.find(p["quote"], p["page"])
             stats["quotes"] += 1
             stats[status] += 1
+            per_url[url]["quotes"].append(status)
             if (v["status"] == "ok") != (status == "ok"):
                 stats["pipeline_disagree"] += 1
             mark = {"ok": "✅", "too_short": "➖"}.get(status, "❌")
@@ -113,7 +117,9 @@ def audit(raw: dict) -> tuple[str, dict]:
         missing = sorted({t for t in NUM.findall(blob) if len(t.strip("$%")) >= 2 and not src.has_number(t)})
         if missing:
             stats["nums_unmatched"] += len(missing)
+            per_url[url]["numbers_missing"] = missing
             L.append(f"- numbers not found in source: {', '.join(missing)}")
+    stats["per_url"] = per_url
     return "\n".join(L) + "\n", stats
 
 
@@ -143,7 +149,9 @@ def main() -> int:
     out = path.parent / "proof" / (path.stem + ".md")
     out.parent.mkdir(exist_ok=True)
     out.write_text(f"{line}\n\n" + text, encoding="utf-8")
-    print(line, f"\nproof: {out.relative_to(ROOT)}", stats)
+    # the same results by quote, for newsletter.py: the email uses only quotes both checks confirmed
+    out.with_suffix(".json").write_text(json.dumps(stats, indent=1, ensure_ascii=False))
+    print(line, f"\nproof: {out}", {k: v for k, v in stats.items() if k != "per_url"})
     if a.append_to:
         repo = os.environ.get("GITHUB_REPOSITORY")   # absolute link so it works in the issue and email
         link = f"https://github.com/{repo}/blob/main/digests/proof/{out.name}" if repo else f"proof/{out.name}"

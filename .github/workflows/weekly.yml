@@ -3,6 +3,10 @@ name: Weekly EEOC decisions digest
 # Mondays 12:00 UTC (7-8am Eastern): find the decisions posted since last week, count them,
 # read the top few with Claude Opus 5.5 (Message Batches, half price, capped at $3 per run),
 # verify and audit every quote, commit the digest, and open an issue so it arrives by email.
+# Then build the "EEOC decisions" email of the Federal Data Stories newsletter (src/newsletter.py, via topic-mail).
+# A scheduled run SENDS it to the topic's subscribers only when the repository variable SEND_ENABLED is "true";
+# otherwise it saves a Buttondown draft. A real send commits posts/eeoc/<week>.md, which
+# data-stories.abigailhaddad.com reads (with a read-only deploy key on this private repo).
 
 on:
   schedule:
@@ -12,6 +16,18 @@ on:
       cap:
         description: "Max estimated cost in USD for this run"
         default: "3"
+      mode:
+        description: "Newsletter: dry-run builds the email only; draft saves a Buttondown draft; send emails subscribers"
+        type: choice
+        options: [dry-run, draft, send]
+        default: dry-run
+      example:
+        description: "Newsletter example: a labelled draft plus a test copy to the PREVIEW_TO secret only (overrides mode)"
+        type: boolean
+        default: false
+      digest:
+        description: "Build the newsletter from this existing digest (YYYY-MM-DD) instead of running a new one"
+        required: false
 
 permissions:
   contents: write
@@ -28,6 +44,9 @@ jobs:
     env:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       ANTHROPIC_WORKSPACE_ID: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
+      BUTTONDOWN_API_KEY: ${{ secrets.BUTTONDOWN_API_KEY }}
+      PREVIEW_TO: ${{ secrets.PREVIEW_TO }}
+      PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -35,26 +54,56 @@ jobs:
         with:
           python-version: "3.12"
 
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt pytest
+
+      - run: python -m pytest -q tests
 
       - name: Count, pick, read, verify, write the digest
+        if: ${{ !inputs.digest }}
         run: python src/digest.py --cap "${{ github.event.inputs.cap || '3' }}"
 
       - name: Independent audit (second extraction of every quote; writes digests/proof/)
         id: audit
+        if: ${{ !inputs.digest }}
         continue-on-error: true   # the digest is still committed and sent; the run is marked failed below
         run: |
           d="digests/$(date -u +%F)"
           [ -f "$d.json" ] && python src/audit.py "$d.json" --append-to "$d.md" || { [ ! -f "$d.json" ]; }
 
-      - name: Commit the digest and state
+      - name: Newsletter email (Federal Data Stories, topic "EEOC decisions")
+        id: newsletter
+        continue-on-error: true   # the digest and state are still committed; the run is marked failed below
+        run: |
+          d="digests/${{ inputs.digest || '' }}"; [ "$d" = "digests/" ] && d="digests/$(date -u +%F)"
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            if [ "${{ vars.SEND_ENABLED }}" = "true" ]; then ARGS=(--mode send); else ARGS=(--mode draft); fi
+          elif [ "${{ inputs.example }}" = "true" ]; then
+            if [ -z "$PREVIEW_TO" ]; then echo "::error::PREVIEW_TO secret not set"; exit 1; fi
+            ARGS=(--mode draft --example --preview-to "$PREVIEW_TO")
+          else
+            ARGS=(--mode "${{ inputs.mode || 'dry-run' }}")
+          fi
+          python src/newsletter.py "$d.json" "${ARGS[@]}" --out out
+
+      - name: Keep the email and its log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: newsletter-${{ github.run_id }}
+          path: out/
+          if-no-files-found: ignore
+          retention-days: 90
+
+      - name: Commit the digest, state and sent edition
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add state/ digests/
+          if [ -d posts ]; then git add posts/; fi
           git diff --cached --quiet || { git commit -m "Weekly digest $(date -u +%F)"; git push; }
 
       - name: Open the digest as an issue (emails you)
+        if: ${{ !inputs.digest }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -77,6 +126,10 @@ jobs:
       - name: Fail the run if the audit could not confirm every quote
         if: ${{ steps.audit.outcome == 'failure' }}
         run: echo "Audit did not confirm every quote; see digests/proof/. The digest and issue were still published." && exit 1
+
+      - name: Fail the run if the newsletter step failed
+        if: ${{ steps.newsletter.outcome == 'failure' }}
+        run: echo "The newsletter email was not built or not sent; see the step log and the newsletter artifact." && exit 1
 
       # GitHub disables scheduled workflows in a public repo after 60 days with no commits.
       # If the newest commit is 45+ days old, add an empty one on main so the schedule survives.

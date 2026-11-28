@@ -35,15 +35,15 @@ def load_remote() -> tuple[list[dict], list[dict]]:
     return fetch_rows("listing.parquet"), fetch_rows("extracted/decisions.parquet")
 
 
-def load_state() -> dict:
-    return json.loads(STATE.read_text()) if STATE.exists() else {
+def load_state(path: Path = STATE) -> dict:
+    return json.loads(path.read_text()) if path.exists() else {
         "baseline_first_seen": "2026-11-01",   # the full crawl; everything listed that day is baseline
         "digested_urls": [], "last_digest": None}
 
 
-def save_state(state: dict) -> None:
-    STATE.parent.mkdir(exist_ok=True)
-    STATE.write_text(json.dumps(state, indent=1, sort_keys=True) + "\n")
+def save_state(state: dict, path: Path = STATE) -> None:
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(state, indent=1, sort_keys=True) + "\n")
 
 
 def day(value) -> str:

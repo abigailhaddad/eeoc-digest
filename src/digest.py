@@ -162,6 +162,17 @@ def render(today, batch, st, picks, n_scoring, results, unread, capped, cost, k)
     return "\n".join(L) + "\n"
 
 
+def pick_row(row: dict, batch: dict, results: dict) -> dict:
+    res = results.get(row["url"])
+    return {"url": row["url"], "agency": row.get("agency"), "numbers": numbers_of(row),
+            "decision_date": data.day(row.get("decision_date")),
+            "posted": data.day(batch["listing_by_url"].get(row["url"], {}).get("posted_folder_date")),
+            "discrimination_found": row.get("discrimination_found"),
+            "commission_changed_result": row.get("commission_changed_result"),
+            "complainant_got_relief": row.get("complainant_got_relief"),
+            "disagreement": disagreement(row, res["reading"]) if res else ""}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--k", type=int, default=8, help="most decisions to read in full")
@@ -169,14 +180,17 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true", help="count tokens and cost, submit nothing")
     ap.add_argument("--no-read", action="store_true", help="counts and picks only; no model, nothing marked digested")
     ap.add_argument("--no-mark", action="store_true", help="do not mark files digested (for test runs)")
+    ap.add_argument("--state", type=Path, default=data.STATE,
+                    help="state file listing the files already digested (another path for test runs)")
+    ap.add_argument("--out-dir", type=Path, default=DIGESTS, help="where the digest .md and .json go")
     args = ap.parse_args()
 
     today = date.today().isoformat()
     listing, decisions = data.load_remote()
-    state = data.load_state()
+    state = data.load_state(args.state)
     batch = data.new_batch(listing, decisions, state)
-    DIGESTS.mkdir(exist_ok=True)
-    out = DIGESTS / f"{today}.md"
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    out = args.out_dir / f"{today}.md"
     if not batch["files"] or not batch["decisions"]:
         if out.exists():   # a rerun the same day must not overwrite that day's real digest
             print(f"{out.name} already exists; leaving it")
@@ -244,12 +258,18 @@ def main() -> int:
     out.write_text(md, encoding="utf-8")
     out.with_suffix(".json").write_text(json.dumps(
         {"results": results, "unread": unread, "cost_usd": round(cost, 4),
-         "stats": st, "picks": [p["url"] for p in picks]}, indent=1, ensure_ascii=False, default=str))
+         "stats": st, "picks": [p["url"] for p in picks],
+         # what the newsletter (newsletter.py) needs about each pick, so it never re-reads the dataset
+         "pick_rows": [pick_row(p, batch, results) for p in picks],
+         "first_seen_min": min(data.day(r["first_seen"]) for r in batch["files"]),
+         "first_seen_max": max(data.day(r["first_seen"]) for r in batch["files"]),
+         "n_files": len(batch["files"]), "n_unextracted": len(batch["unextracted"]),
+         "n_scoring": n_scoring}, indent=1, ensure_ascii=False, default=str))
     if not (args.no_read or args.no_mark):   # tests and dry runs never mark files digested
         # only files with extracted fields: the rest are counted once the extraction job reaches them
         state["digested_urls"] = sorted(set(state["digested_urls"]) | {r["url"] for r in batch["decisions"]})
         state["last_digest"] = today
-        data.save_state(state)
+        data.save_state(state, args.state)
     print(f"wrote {out.name}; cost ${cost:.2f}; unread: {len(unread)}")
     return 0
 

@@ -77,14 +77,16 @@ SYSTEM = """You read decisions of the U.S. Equal Employment Opportunity Commissi
 
 EEOC replaces complainants' names with random pseudonyms. Never repeat one: say "the complainant". Name the agency and refer to officials by title.
 
-These summaries will be published in a newsletter, so do not make the complainant identifiable. Describe the complainant's job in general terms (for example "a dental assistant at a VA medical center" or "a Postal Service letter carrier") and leave out the facility's name, city and state, the exact unit, and dates of birth or hire. Keep what matters to the legal point: the agency, the type of job, the bases alleged, and what happened. Verbatim quotes are copied exactly as written."""
+These summaries will be published in a newsletter, so do not make the complainant identifiable. Describe the complainant's job in general terms (for example "a dental assistant at a VA medical center" or "a Postal Service letter carrier") and leave out the facility's name, city and state, the exact unit, and dates of birth or hire. Keep what matters to the legal point: the agency, the type of job, the bases alleged, and what happened. Verbatim quotes are copied exactly as written.
+
+In your own words (everything except the verbatim quotes), never use he, she, him, her, his or hers for anyone: say "the complainant" or the official's title, and repeat the noun if needed."""
 
 INSTRUCTIONS = """Decision file: {file_name}
 Agency (from our records): {agency}
 
 Read the whole decision below and return:
 
-- headline: one plain sentence saying what the Commission decided and why it matters, with no names.
+- headline: one plain sentence of at most 40 words saying what the Commission decided and why it matters, with no names, no place names and no he/she. Put anything unusual about the case first.
 - what_happened: two or three sentences: what the complainant alleged, what the agency or administrative judge did, and what the Commission decided.
 - commission_decision: how the Commission disposed of the appeal or request.
 - discrimination: "found" if the Commission, or a decision it leaves in place, found discrimination in this case (even if the finding came earlier and this decision deals with remedies or compliance); "not_found" if it found none; "not_reached" if the decision turns on procedure and never reaches the merits.

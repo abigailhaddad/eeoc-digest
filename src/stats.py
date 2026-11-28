@@ -43,6 +43,8 @@ def summarize(rows: list[dict], all_rows: list[dict], listing_by_url: dict) -> d
         "bases": [(label, count_true(rows, col)) for col, label in BASES],
         "outcomes": [(label, count_true(rows, col), count_true(all_rows, col)) for col, label in OUTCOMES],
         "telework": count_true(rows, "theme_telework"),
+        "telework_all": count_true(all_rows, "theme_telework"),
+        "bases_all": [(label, count_true(all_rows, col)) for col, label in BASES],
         "lag_median": statistics.median(lags) if lags else None,
         "lag_over_year": sum(1 for x in lags if x > 365),
         "lag_known": len(lags),

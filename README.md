@@ -14,6 +14,7 @@ The decisions themselves are collected by [eeoc-appellate-decisions](https://git
 4. `digest.py` sends the picks' full text to Claude Opus 5.5 in one batch, capped at $3 a run, and checks every quote with `verify.py`. It also flags any pick where the model's reading of "was discrimination found" disagrees with the extracted field.
 5. `audit.py` re-fetches each decision, extracts the text a second way, and rechecks every quote, page and number. Results go in `digests/proof/`, with a one-line result in the digest. If a quote can't be confirmed the run is marked failed, but the digest still goes out.
 6. The digest goes in `digests/` and gets posted as a GitHub issue. Nothing new, no issue.
+7. `newsletter.py` turns the digest into the "EEOC decisions" email of the Federal Data Stories newsletter (Buttondown, via [topic-mail](https://github.com/abigailhaddad/topic-mail)): a one-number lead, one bullet per pick with Claude's headline and one quote, and a link to the methods page (`methods/eeoc.md`, shown at data-stories.abigailhaddad.com/eeoc/#how). A headline or quote is used only if both quote checks confirmed it and it names no pseudonym, state or city; otherwise the bullet gives only the extracted fields. Scheduled runs send only when the repository variable `SEND_ENABLED` is `true`, and otherwise save a draft. A real send commits `posts/eeoc/<week>.md`, which the hub reads with a read-only deploy key.
 
 Things to know:
 - EEOC posts in lumps, not a steady flow, and often long after deciding. The digest is about what was posted, not what was decided that week.
@@ -26,6 +27,7 @@ Things to know:
     ANTHROPIC_API_KEY=... .venv/bin/python src/digest.py --dry-run     # token count and cost, submits nothing
     ANTHROPIC_API_KEY=... .venv/bin/python src/digest.py --no-mark     # real run that leaves files undigested
     .venv/bin/python src/audit.py digests/<date>.json
+    .venv/bin/python src/newsletter.py digests/<date>.json --mode dry-run --out out   # writes the email only
     .venv/bin/pip install pytest && .venv/bin/python -m pytest tests
 
 ## License
