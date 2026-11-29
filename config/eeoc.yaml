@@ -30,7 +30,8 @@ prompts:
     <decision>
     {text}
     </decision>
-# text: every word of the "EEOC decisions" email, all written by code (src/newsletter.py fills the {placeholders}).
+# text: every word of the "EEOC decisions" email, all written by code (src/newsletter.py fills the {placeholders}),
+#   except the footer line, which is topic-mail's (its text.yaml).
 #   tag            the Buttondown tag, exactly (topic-mail sends to it; posts/eeoc/*.md front matter carries it)
 #   dispositions   commission_decision (Claude's reading, a fixed list) -> the outcome sentence; whether each one
 #                  changes the result under review is in newsletter.py (DISPOSITION_CHANGES)
@@ -67,5 +68,3 @@ text:
   unusual_line: "- {what} in {c} of the {n} decisions, against {rate} of all {n_all} decisions since 2025."
   unusual_telework: telework came up
   unusual_basis: "{basis} was cited as a basis"
-  written_with_claude: "Written with Claude. "
-  footer: "[How this is made]({methods_url}) · [Code]({repo})"

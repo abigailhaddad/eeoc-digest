@@ -2,10 +2,10 @@
 
     python src/newsletter.py digests/2026-11-30.json --mode dry-run --out out/
 
-Every word of the email is in config/eeoc.yaml (text:). Reads the digest JSON (digest.py) and the audit JSON (audit.py, digests/proof/<date>.json) and writes a
+Every word of the email is in config/eeoc.yaml (text:), apart from the footer line, which is topic-mail's. Reads the digest JSON (digest.py) and the audit JSON (audit.py, digests/proof/<date>.json) and writes a
 short email: a lead with at most one number, one bullet per picked decision (agency, date, an outcome line
 written by code, at most one quote), an "Unusual this week" list only when a rate is far from the
-all-decisions rate, and one footer line (text.written_with_claude + text.footer).
+all-decisions rate, and one footer line (topic-mail's footer()).
 
 No Claude-written prose goes in the email. Claude's headline and its summary of the reasoning are never
 used: code cannot check a paraphrase. What goes in, decided in code:
@@ -43,20 +43,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-import posts  # noqa: E402
 import yaml  # noqa: E402
+import topic_mail  # noqa: E402
+from topic_mail import how_url, posts  # noqa: E402
 
 T = yaml.safe_load((ROOT / "config" / "eeoc.yaml").read_text(encoding="utf-8"))["text"]   # every word of the email
 TOPIC, SLUG = T["tag"], "eeoc"
-METHODS_URL = f"https://data-stories.abigailhaddad.com/{SLUG}/#how"
-# The last line, and the only one about how the email is made: what Claude and code do is on the methods page.
+METHODS_URL = how_url(SLUG)
 REPO = "https://github.com/abigailhaddad/eeoc-digest"   # the one place the repo URL is written
-FOOTER_NO_CLAUDE = T["footer"].format(methods_url=METHODS_URL, repo=REPO)
-FOOTER = T["written_with_claude"] + FOOTER_NO_CLAUDE   # any week with a decision Claude read
 
 
 def footer(has_picks: bool) -> str:
-    return FOOTER if has_picks else FOOTER_NO_CLAUDE
+    """The last line, and the only one about how the email is made (topic-mail's footer; what Claude and code do is
+    on the methods page). "Written with Claude." only in a week with a decision Claude read."""
+    return topic_mail.footer(METHODS_URL, REPO, claude=has_picks)
 
 STATES = ["Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado", "Connecticut", "Delaware", "Florida",
           "Georgia", "Hawaii", "Idaho", "Illinois", "Indiana", "Iowa", "Kansas", "Kentucky", "Louisiana", "Maine",
@@ -353,10 +353,9 @@ def main(argv=None) -> int:
         return 1
     if a.mode == "dry-run":
         return 0
-    from topic_mail import send
     subj = ("[Example] " if a.example else "") + e["subject"]
     edition = f"{e['week']}-example" if a.example else e["week"]
-    r = send(TOPIC, subj, e["body"], edition=edition, mode=a.mode, preview_to=a.preview_to or None)
+    r = topic_mail.send(TOPIC, subj, e["body"], edition=edition, mode=a.mode, preview_to=a.preview_to or None)
     print(json.dumps({"topic": TOPIC, **{x: r.get(x) for x in ("action", "id", "status", "tag_id")}}))
     if a.mode == "send" and not a.example and posts.was_sent(r):
         p = posts.write_post(ROOT, TOPIC, SLUG, e["week"], e["subject"], e["body"])

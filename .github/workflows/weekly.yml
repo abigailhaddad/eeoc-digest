@@ -70,20 +70,22 @@ jobs:
           d="digests/$(date -u +%F)"
           [ -f "$d.json" ] && python src/audit.py "$d.json" --append-to "$d.md" || { [ ! -f "$d.json" ]; }
 
+      # topic-mail's send-mode action picks the arguments: a scheduled run sends when SEND_ENABLED is "true", else
+      # saves a draft; an example dispatch is a labelled draft plus a test copy to PREVIEW_TO; any other dispatch
+      # uses its mode (dry-run when none is given).
       - name: Newsletter email (Federal Data Stories, topic "EEOC decisions")
         id: newsletter
         continue-on-error: true   # the digest and state are still committed; the run is marked failed below
-        run: |
-          d="digests/${{ inputs.digest || '' }}"; [ "$d" = "digests/" ] && d="digests/$(date -u +%F)"
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            if [ "${{ vars.SEND_ENABLED }}" = "true" ]; then ARGS=(--mode send); else ARGS=(--mode draft); fi
-          elif [ "${{ inputs.example }}" = "true" ]; then
-            if [ -z "$PREVIEW_TO" ]; then echo "::error::PREVIEW_TO secret not set"; exit 1; fi
-            ARGS=(--mode draft --example --preview-to "$PREVIEW_TO")
-          else
-            ARGS=(--mode "${{ inputs.mode || 'dry-run' }}")
-          fi
-          python src/newsletter.py "$d.json" "${ARGS[@]}" --out out
+        uses: abigailhaddad/topic-mail/.github/actions/send-mode@3d09370
+        env:
+          DIGEST: ${{ inputs.digest }}
+        with:
+          run: d="digests/${DIGEST:-$(date -u +%F)}"; python src/newsletter.py "$d.json" "$@" --out out
+          example: ${{ inputs.example }}
+          mode: ${{ inputs.mode }}
+          send-enabled: ${{ vars.SEND_ENABLED }}
+          preview-to: ${{ secrets.PREVIEW_TO }}
+          default-mode: dry-run
 
       - name: Keep the email and its log
         if: always()
@@ -146,20 +148,17 @@ jobs:
           fi
 
   # A separate job so it also runs when weekly hits its timeout (that run ends "cancelled", which a failure() step
-  # inside the job never sees). Copied from ota-watch. Scheduled runs and manual draft/send runs only: dry-run and
-  # example dispatches are tests and open no issue.
+  # inside the job never sees): topic-mail's notify workflow. Scheduled runs and manual draft/send runs only: dry-run
+  # and example dispatches are tests and open no issue.
   notify:
     needs: weekly
-    if: ${{ always() && (needs.weekly.result == 'failure' || needs.weekly.result == 'cancelled') && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.example && inputs.mode != 'dry-run')) }}
-    runs-on: ubuntu-latest
+    if: always()
+    uses: abigailhaddad/topic-mail/.github/workflows/notify.yml@3d09370
     permissions:
       issues: write
-    steps:
-      - name: Open or comment on issue on failure
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          title="EEOC decisions weekly run failed"
-          body="Run ${{ needs.weekly.result }} (${{ github.event_name }}): $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          num=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "in:title \"$title\"" --json number -q '.[0].number')
-          if [ -n "$num" ]; then gh issue comment "$num" -R "$GITHUB_REPOSITORY" --body "$body"; else gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "$body"; fi
+    with:
+      result: ${{ needs.weekly.result }}
+      title: EEOC decisions weekly run failed
+      example: ${{ inputs.example == true }}
+      mode: ${{ inputs.mode || '' }}
+      show_event: true

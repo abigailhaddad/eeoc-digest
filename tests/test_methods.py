@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 import yaml
+from topic_mail import checks
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = ROOT / "methods" / "eeoc.md"
@@ -20,11 +21,8 @@ def _rule_literals() -> set[str]:
 
 
 def test_page_hard_codes_nothing_that_drifts():
-    md = PAGE.read_text(encoding="utf-8")
-    prose = re.sub(r"\]\([^)]*\)", "]", md)
-    assert "claude-" not in md.lower()
-    assert not re.search(r"\$\s?\d", prose)
-    assert not re.search(r"\d", prose), "a number belongs in the linked file, not the page"
+    assert not checks.methods_problems(PAGE)   # no model id, dollar amount or number
+    prose = re.sub(r"\]\([^)]*\)", "]", PAGE.read_text(encoding="utf-8"))
     shown_in_email = {"unusual this week"}   # a section heading readers see, not a rule
     hits = [x for x in _rule_literals() if x.lower() in prose.lower() and x.lower() not in shown_in_email]
     assert not hits, hits

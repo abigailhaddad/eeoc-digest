@@ -5,7 +5,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import newsletter as N  # noqa: E402
-import posts  # noqa: E402
+from topic_mail import checks, posts  # noqa: E402
+
+FOOTER, FOOTER_NO_CLAUDE = N.footer(True), N.footer(False)
 
 TEXT = """[[Page 1]]
 U.S. EQUAL EMPLOYMENT OPPORTUNITY COMMISSION
@@ -63,9 +65,7 @@ def test_clean_week_bullet_is_code_written_outcome_plus_checked_quote():
                               "decision under review. Discrimination was found in this case. [No. 2025003782]"
                               "(https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2025003782%20DEC.pdf)")
     assert "> “We find the memorandum was per se interference.” (p. 2)" in e["body"]
-    assert e["body"].rstrip().splitlines()[-1] == N.FOOTER == (
-        "Written with Claude. [How this is made](https://data-stories.abigailhaddad.com/eeoc/#how)"
-        " · [Code](https://github.com/abigailhaddad/eeoc-digest)")
+    assert not checks.footer_problems(e["body"], N.METHODS_URL, N.REPO, claude=True)
     assert e["body"].count("Claude") == 1 and "past editions" not in e["body"]   # one short footer line, nothing else
 
 
@@ -82,7 +82,7 @@ def test_no_claude_prose_ever_reaches_the_email():
             rest = ln.split(": ", 1)[1].rsplit(" [No. ", 1)[0]
             assert rest in wordings or rest.replace(" Discrimination was found in this case.", "") in wordings, rest
         elif ln.strip() and not ln.lstrip().startswith(">"):
-            assert ln in (N.lead(d, N.edition_week(d)), N.FOOTER), ln
+            assert ln in (N.lead(d, N.edition_week(d)), FOOTER), ln
 
 
 def test_every_disposition_has_fixed_wording_and_a_matching_changed_flag():
@@ -144,7 +144,7 @@ def test_quote_naming_pseudonym_or_place_is_dropped_outcome_kept():
         e = built(week(quote=q))
         assert q not in e["body"] and ">" not in e["body"], q
         assert "The Commission modified the decision under review." in e["body"]
-        assert e["body"].rstrip().splitlines()[-1] == N.FOOTER
+        assert e["body"].rstrip().splitlines()[-1] == FOOTER
         assert e["problems"] == []
 
 
@@ -168,7 +168,7 @@ def test_no_audit_means_no_quote_but_outcome_still_written():
     e = N.build(d, None, lambda url: TEXT)
     assert ">" not in e["body"] and e["problems"] == []
     assert "The Commission modified the decision under review." in e["body"]
-    assert e["body"].rstrip().splitlines()[-1] == N.FOOTER
+    assert e["body"].rstrip().splitlines()[-1] == FOOTER
 
 
 def test_not_read_falls_back_to_the_dataset_fields():
@@ -181,13 +181,16 @@ def test_not_read_falls_back_to_the_dataset_fields():
 
 def test_footer_must_be_the_one_short_line():
     e = built(week())
-    assert N.style_problems(e["subject"], e["body"].replace(N.FOOTER, N.FOOTER_NO_CLAUDE), True, True)
+    assert N.style_problems(e["subject"], e["body"].replace(FOOTER, FOOTER_NO_CLAUDE), True, True)
     long_footer = "*How this is made, and past editions: " + N.METHODS_URL + "*"
-    assert N.style_problems(e["subject"], e["body"].replace(N.FOOTER, long_footer), True, True)
-    extra_note = e["body"].replace(N.FOOTER, "*Quotes were chosen by Claude.*\n\n" + N.FOOTER)
+    assert N.style_problems(e["subject"], e["body"].replace(FOOTER, long_footer), True, True)
+    extra_note = e["body"].replace(FOOTER, "*Quotes were chosen by Claude.*\n\n" + FOOTER)
     assert N.style_problems(e["subject"], extra_note, True, True)
-    assert N.footer(False) == ("[How this is made](https://data-stories.abigailhaddad.com/eeoc/#how)"
-                               " · [Code](https://github.com/abigailhaddad/eeoc-digest)")
+    d, a = week()
+    d["pick_rows"], d["results"], d["n_scoring"] = [], {}, 0   # no decision read: no "Written with Claude."
+    e = N.build(d, a, lambda url: TEXT)
+    assert e["problems"] == []
+    assert not checks.footer_problems(e["body"], N.METHODS_URL, N.REPO, claude=False)
 
 
 def test_unusual_section_only_when_far_from_overall_rate():
@@ -203,5 +206,4 @@ def test_posts_match_hub_contract(tmp_path):
     e = built(week())
     p = posts.write_post(tmp_path, N.TOPIC, N.SLUG, e["week"], e["subject"], e["body"], "2026-11-09T12:00:00Z")
     assert p == tmp_path / "posts" / "eeoc" / "2026-11-02.md"
-    text = p.read_text()
-    assert text.startswith('---\ntopic: "EEOC decisions"\nslug: eeoc\nweek: 2026-11-02\n')
+    assert not checks.post_problems(tmp_path, {N.SLUG: N.TOPIC})
