@@ -36,6 +36,7 @@ prompts:
 #   dispositions   commission_decision (Claude's reading, a fixed list) -> the outcome sentence; whether each one
 #                  changes the result under review is in newsletter.py (DISPOSITION_CHANGES)
 text:
+  example_prefix: "[Example] "            # example drafts and test copies
   tag: EEOC decisions
   subject: "EEOC decisions: week of {week}"
   lead: "EEOC posted {n} federal-sector appeals decisions {when}."

@@ -353,7 +353,7 @@ def main(argv=None) -> int:
         return 1
     if a.mode == "dry-run":
         return 0
-    subj = ("[Example] " if a.example else "") + e["subject"]
+    subj = (T["example_prefix"] if a.example else "") + e["subject"]
     edition = f"{e['week']}-example" if a.example else e["week"]
     r = topic_mail.send(TOPIC, subj, e["body"], edition=edition, mode=a.mode, preview_to=a.preview_to or None)
     print(json.dumps({"topic": TOPIC, **{x: r.get(x) for x in ("action", "id", "status", "tag_id")}}))
