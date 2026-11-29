@@ -50,6 +50,7 @@ class Point(BaseModel):
 
 
 class Reading(BaseModel):
+    about: str
     headline: str
     what_happened: str
     commission_decision: Literal[tuple(DECISIONS)]  # type: ignore[valid-type]
@@ -61,8 +62,9 @@ class Reading(BaseModel):
 
 SCHEMA = {
     "type": "object", "additionalProperties": False,
-    "required": ["headline", "what_happened", "commission_decision", "discrimination", "relief", "points", "not_stated"],
+    "required": ["about", "headline", "what_happened", "commission_decision", "discrimination", "relief", "points", "not_stated"],
     "properties": {
+        "about": {"type": "string"},
         "headline": {"type": "string"},
         "what_happened": {"type": "string"},
         "commission_decision": {"type": "string", "enum": DECISIONS},

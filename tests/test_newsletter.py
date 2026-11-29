@@ -30,8 +30,13 @@ URL = "https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2025003782 
 HEADLINE = "The Commission found a waiver clause in a downgrade memo was per se reprisal regardless of intent."
 
 
+ABOUT = "A cook at the Agency's Clinical Center alleged that a memorandum was per se interference."
+FIELDS = ["basis_disability", "basis_reprisal", "issue_non_selection_or_promotion"]
+
+
 def week(headline=HEADLINE, quote="We find the memorandum was per se interference.", pipe="ok", aud="ok",
-         kind="modified", changed=True, found=True, disagreement="", points=None, verification=None, quotes=None):
+         kind="modified", changed=True, found=True, disagreement="", points=None, verification=None, quotes=None,
+         about=ABOUT, what_happened="WHAT-HAPPENED-PROSE", numbers_missing=()):
     points = points or [{"point": "POINT-PROSE", "quote": quote, "page": 2}]
     return {
         "first_seen_min": "2026-11-05", "first_seen_max": "2026-11-05", "n_scoring": 1,
@@ -40,11 +45,12 @@ def week(headline=HEADLINE, quote="We find the memorandum was per se interferenc
         "pick_rows": [{"url": URL, "agency": "Department of Veterans Affairs", "numbers": "2025003782",
                        "decision_date": "2026-10-29", "discrimination_found": found,
                        "commission_changed_result": changed, "complainant_got_relief": True,
-                       "disagreement": disagreement}],
-        "results": {URL: {"reading": {"headline": headline, "what_happened": "WHAT-HAPPENED-PROSE", "relief": "RELIEF-PROSE",
+                       "disagreement": disagreement, "fields": FIELDS, "telework": False}],
+        "results": {URL: {"reading": {"about": about, "headline": headline, "what_happened": what_happened,
+                                      "relief": "RELIEF-PROSE",
                                       "commission_decision": kind, "discrimination": "found", "points": points},
                           "verification": verification or [{"status": pipe}]}},
-    }, {"per_url": {URL: {"quotes": quotes or [aud], "numbers_missing": [], "error": ""}}}
+    }, {"per_url": {URL: {"quotes": quotes or [aud], "numbers_missing": list(numbers_missing), "error": ""}}}
 
 
 def built(d_a):
@@ -56,65 +62,92 @@ def bullet_line(e):
     return next(ln for ln in e["body"].splitlines() if ln.startswith("- **"))
 
 
-def test_clean_week_bullet_is_code_written_outcome_plus_checked_quote():
+LINK = "[No. 2025003782](https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2025003782%20DEC.pdf)"
+FIELDS_LINE = "Bases alleged include disability and reprisal. Issues: a non-selection or promotion."
+
+
+def test_clean_week_bullet_is_one_checked_line_and_no_quote():
     e = built(week())
     assert e["problems"] == []
     assert e["subject"] == "EEOC decisions: week of Nov 2–8, 2026"
     assert e["week"] == "2026-11-02"
-    assert bullet_line(e) == ("- **Department of Veterans Affairs**, decided Oct 29, 2026: The Commission modified the "
-                              "decision under review. Discrimination was found in this case. [No. 2025003782]"
-                              "(https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2025003782%20DEC.pdf)")
-    assert "> “We find the memorandum was per se interference.” (p. 2)" in e["body"]
+    assert bullet_line(e) == f"- **Department of Veterans Affairs**, decided Oct 29, 2026: {ABOUT} {LINK}"
+    assert ">" not in e["body"] and "“" not in e["body"] and '"' not in e["body"]   # no quote in the email
+    assert "Discrimination was found" not in e["body"] and "modified the decision" not in e["body"]
+    assert e["log"][0]["line_from_claude"] is True
     assert not checks.footer_problems(e["body"], N.METHODS_URL, N.REPO, claude=True)
     assert e["body"].count("Claude") == 1 and "past editions" not in e["body"]   # one short footer line, nothing else
 
 
-def test_no_claude_prose_ever_reaches_the_email():
-    """Claude's headline, summary, relief and point text are never used, even when every check passes."""
-    d, a = week()
-    e = N.build(d, a, lambda url: TEXT)
-    for prose in (HEADLINE, "per se reprisal", "WHAT-HAPPENED-PROSE", "RELIEF-PROSE", "POINT-PROSE"):
+def test_headline_points_and_relief_never_reach_the_email():
+    e = built(week())
+    for prose in (HEADLINE, "per se reprisal", "RELIEF-PROSE", "POINT-PROSE", "WHAT-HAPPENED-PROSE"):
         assert prose not in e["body"], prose
-    assert "Summaries written by Claude" not in e["body"]
-    wordings = [w for w, _ in N.DISPOSITION.values()]
-    for ln in e["body"].splitlines():
-        if ln.startswith("- **"):   # agency, date, then only fixed wording, then the link
-            rest = ln.split(": ", 1)[1].rsplit(" [No. ", 1)[0]
-            assert rest in wordings or rest.replace(" Discrimination was found in this case.", "") in wordings, rest
-        elif ln.strip() and not ln.lstrip().startswith(">"):
-            assert ln in (N.lead(d, N.edition_week(d)), FOOTER), ln
 
 
-def test_every_disposition_has_fixed_wording_and_a_matching_changed_flag():
-    for kind, (wording, changed) in N.DISPOSITION.items():
-        out, notes = N.outcome({"commission_changed_result": changed, "discrimination_found": False},
-                               {"commission_decision": kind})
-        assert out == wording and notes == [], kind
+def test_a_line_that_fails_any_check_falls_back_to_the_fields_line():
+    bad = {
+        "too long": "A cook alleged that " + "a memorandum " * 12 + "was interference.",
+        "number not in the decision": "A cook alleged that a memorandum cost $4,000 in pay.",
+        "name not in the decision": "A cook alleged that Supervisor Smith wrote a memorandum.",
+        "pseudonym": "A cook named Jefferey alleged that a memorandum was interference.",
+        "place": "A cook in Bethesda alleged that a memorandum was interference.",
+        "pronoun": "A cook alleged that her memorandum was interference.",
+        "quotation marks": "A cook alleged that a memorandum was “per se” interference.",
+        "straight quotation marks": "A cook alleged that a memorandum was 'per se' interference.",
+        "hype": "A cook alleged that a memorandum was a landmark interference.",
+        "not a sentence": "A cook alleged interference",
+    }
+    for why, about in bad.items():
+        e = built(week(about=about))
+        assert about not in e["body"], why
+        assert bullet_line(e) == f"- **Department of Veterans Affairs**, decided Oct 29, 2026: {FIELDS_LINE} {LINK}", why
+        assert e["problems"] == [], why
+        assert any(h.startswith("line: Claude's about not used") for h in e["log"][0]["held_back"]), why
+        assert e["log"][0]["line_from_claude"] is False
 
 
-def test_disposition_that_disagrees_with_changed_field_is_not_used():
-    e = built(week(kind="affirmed_agency", changed=True))
-    assert "affirmed" not in e["body"]
-    assert "The Commission changed the result under review. Discrimination was found in this case." in e["body"]
-    assert any("disposition" in h for h in e["log"][0]["held_back"])
-    e = built(week(kind="remanded", changed=False, found=False))
-    assert "remanded" not in e["body"] and "The Commission did not change the result under review." in e["body"]
-    e = built(week(kind="other"))
-    assert "The Commission changed the result under review." in e["body"]
+def test_numbers_must_be_in_the_decision_and_found_by_the_second_extraction():
+    about = "A cook alleged that a memorandum was interference and sought $3,500 in damages."
+    assert about in built(week(about=about))["body"]
+    e = built(week(about=about, numbers_missing=["$3,500"]))   # the audit's pdfminer text didn't have it
+    assert about not in e["body"] and FIELDS_LINE in e["body"]
 
 
-def test_reconsideration_denied_leaves_the_earlier_finding_in_place():
-    e = built(week(kind="reconsideration_denied", changed=False))
-    assert ("The Commission denied the request for reconsideration, leaving a finding of discrimination in place."
-            in e["body"])
-    assert "repeated arguments" not in e["body"]
+def test_first_sentence_of_what_happened_when_there_is_no_about_line():
+    """Digests read before the about field existed."""
+    wh = "The complainant, a cook at the U.S. Agency, alleged per se interference. The Commission agreed."
+    e = built(week(about=None, what_happened=wh))
+    assert "The complainant, a cook at the U.S. Agency, alleged per se interference. " + LINK in e["body"]
+    assert "The Commission agreed" not in e["body"]
+    assert N.first_sentence("A v. B, EEOC No. 12 (2020), said so. Then more.") == "A v. B, EEOC No. 12 (2020), said so."
 
 
-def test_discrimination_sentence_dropped_when_extraction_and_reading_disagree():
-    e = built(week(disagreement="extracted field says discrimination was found; reading the decision says 'not_found'"))
-    assert "Discrimination was found" not in e["body"]
-    assert "The Commission modified the decision under review." in e["body"]
-    assert any(h.startswith("discrimination:") for h in e["log"][0]["held_back"])
+def test_not_read_or_no_text_uses_the_fields_line_and_never_drops_the_case():
+    d, a = week()
+    d["results"] = {}
+    e = N.build(d, a, lambda url: TEXT)
+    assert FIELDS_LINE + " " + LINK in e["body"] and e["problems"] == []
+    d["pick_rows"][0]["fields"], d["pick_rows"][0]["telework"] = ["issue_performance_appraisal"], True
+    assert "Issues: a performance appraisal. Telework came up. " + LINK in N.build(d, a, lambda url: TEXT)["body"]
+    d["pick_rows"][0]["fields"], d["pick_rows"][0]["telework"] = [], False
+    assert N.T["fields_none"] + " " + LINK in N.build(d, a, lambda url: TEXT)["body"]
+    d, a = week()
+    def no_text(url):
+        raise ValueError("scan")
+    e = N.build(d, a, no_text)
+    assert FIELDS_LINE in e["body"] and ABOUT not in e["body"]
+
+
+def test_no_audit_still_allows_a_line_checked_against_the_decision():
+    d, _ = week()
+    e = N.build(d, None, lambda url: TEXT)
+    assert ABOUT in e["body"] and e["problems"] == []
+
+
+def test_possessive_apostrophes_are_not_quotation_marks():
+    assert not N.QUOTE_MARKS.search("The Agency's and the Services' rules.")
+    assert N.QUOTE_MARKS.search("a 'per se' rule") and N.QUOTE_MARKS.search("a “per se” rule")
 
 
 def test_lead_has_one_number_and_subject_none_besides_dates():
@@ -136,47 +169,6 @@ def test_headline_is_never_used_whatever_it_says():
         e = built(week(headline=bad))
         assert bad not in e["body"], bad
         assert e["problems"] == []
-
-
-def test_quote_naming_pseudonym_or_place_is_dropped_outcome_kept():
-    for q in ("Complainant worked as a Cook at the Agency's Clinical Center in Bethesda, Maryland.",
-              "Jefferey K. filed a complaint.", "The office in Maryland closed."):
-        e = built(week(quote=q))
-        assert q not in e["body"] and ">" not in e["body"], q
-        assert "The Commission modified the decision under review." in e["body"]
-        assert e["body"].rstrip().splitlines()[-1] == FOOTER
-        assert e["problems"] == []
-
-
-def test_quote_used_only_if_both_checks_confirmed_it():
-    for kw in ({"pipe": "not_found"}, {"aud": "wrong_page"}):
-        e = built(week(**kw))
-        assert ">" not in e["body"], kw
-
-
-def test_first_confirmed_quote_in_claudes_order_is_used():
-    pts = [{"point": "a", "quote": "We find the memorandum was per se interference.", "page": 2},
-           {"point": "b", "quote": "The Agency shall pay Complainant $3,500 in damages.", "page": 2}]
-    e = built(week(points=pts, verification=[{"status": "not_found"}, {"status": "ok"}], quotes=["ok", "ok"]))
-    assert "> “The Agency shall pay Complainant $3,500 in damages.” (p. 2)" in e["body"]
-    e = built(week(points=pts, verification=[{"status": "ok"}], quotes=["ok", "ok"]))   # results don't line up
-    assert ">" not in e["body"]
-
-
-def test_no_audit_means_no_quote_but_outcome_still_written():
-    d, _ = week()
-    e = N.build(d, None, lambda url: TEXT)
-    assert ">" not in e["body"] and e["problems"] == []
-    assert "The Commission modified the decision under review." in e["body"]
-    assert e["body"].rstrip().splitlines()[-1] == FOOTER
-
-
-def test_not_read_falls_back_to_the_dataset_fields():
-    d, a = week()
-    d["results"] = {}
-    e = N.build(d, a, lambda url: TEXT)
-    assert "The Commission changed the result under review. Discrimination was found in this case." in e["body"]
-    assert ">" not in e["body"] and e["problems"] == []
 
 
 def test_footer_must_be_the_one_short_line():

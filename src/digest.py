@@ -37,6 +37,8 @@ from verify import check  # noqa: E402
 
 MODEL, EFFORT = read.CONFIG["model"], read.CONFIG["effort"]   # config/eeoc.yaml
 EST_OUTPUT_PER_REQUEST = 4000
+FIELDS_FOR_EMAIL = ("basis_disability", "basis_reprisal", "basis_race", "basis_sex", "basis_age",
+                    "issue_non_selection_or_promotion", "issue_performance_appraisal")
 DIGESTS = ROOT / "digests"
 
 
@@ -170,6 +172,8 @@ def pick_row(row: dict, batch: dict, results: dict) -> dict:
             "discrimination_found": row.get("discrimination_found"),
             "commission_changed_result": row.get("commission_changed_result"),
             "complainant_got_relief": row.get("complainant_got_relief"),
+            # for the email's code-only line about the case (newsletter.fields_line)
+            "fields": [k for k in FIELDS_FOR_EMAIL if row.get(k) is True], "telework": row.get("theme_telework") is True,
             "disagreement": disagreement(row, res["reading"]) if res else ""}
 
 

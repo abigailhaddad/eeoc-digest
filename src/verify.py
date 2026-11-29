@@ -80,3 +80,31 @@ def check(raw_text: str, items: list[dict]) -> list[dict]:
             best = difflib.SequenceMatcher(None, q, doc.full[pos_best:pos_best + len(q)]).ratio()
         out.append({"status": "not_found", "detail": f"closest passage similarity {best:.2f}"})
     return out
+
+
+NUM = re.compile(r"\$?\d[\d,]*(?:\.\d+)?%?")
+CAPITALIZED = re.compile(r"[A-Z][A-Za-z&.'\-]*")
+
+
+def line_problems(raw_text: str, line: str, max_words: int) -> list[str]:
+    """Problems with a one-line description of a decision, checked against the decision's text: more than
+    max_words words, a number the decision doesn't contain (as a whole number, commas ignored), or a capitalized
+    word after the first that the decision doesn't contain (case-sensitive, after the same normalization as
+    quotes; a trailing 's or punctuation is ignored). Catches invented names, agencies and figures; a number
+    written as words is not checked. Empty list = passes."""
+    out = []
+    words = line.split()
+    if len(words) > max_words:
+        out.append(f"{len(words)} words (most {max_words})")
+    full = PagedText(raw_text).full
+    flat = full.replace(",", "")
+    for tok in NUM.findall(line):
+        digits = tok.strip("$%").replace(",", "").rstrip(".")
+        if not re.search(r"(?<![\d.])" + re.escape(digits) + r"(?!\d)", flat):
+            out.append(f"number {tok!r} not in the decision")
+    for w in words[1:]:
+        for tok in CAPITALIZED.findall(norm(w)):
+            tok = re.sub(r"'s$", "", tok).rstrip(".'-")
+            if tok and not re.search(r"(?<![A-Za-z])" + re.escape(tok) + r"(?![a-z])", full):
+                out.append(f"name {tok!r} not in the decision")
+    return out

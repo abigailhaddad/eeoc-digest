@@ -113,7 +113,8 @@ def audit(raw: dict) -> tuple[str, dict]:
                   + f"; pipeline said: {v['status']}",
                   f"  - ours: “{' '.join(p['quote'].split())}”",
                   f"  - source p. {found}: “{excerpt}”" if excerpt else "  - source: no match"]
-        blob = " ".join([r["headline"], r["what_happened"], r["relief"]] + [p["point"] for p in r["points"]])
+        blob = " ".join([r.get("about", ""), r["headline"], r["what_happened"], r["relief"]]
+                        + [p["point"] for p in r["points"]])
         missing = sorted({t for t in NUM.findall(blob) if len(t.strip("$%")) >= 2 and not src.has_number(t)})
         if missing:
             stats["nums_unmatched"] += len(missing)
