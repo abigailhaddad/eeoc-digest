@@ -64,6 +64,7 @@ def bullet_line(e):
 
 LINK = "[No. 2025003782](https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2025003782%20DEC.pdf)"
 FIELDS_LINE = "Bases alleged include disability and reprisal. Issues: a non-selection or promotion."
+OUTCOME = "The Commission modified the decision under review. Discrimination was found in this case."
 
 
 def test_clean_week_bullet_is_one_checked_line_and_no_quote():
@@ -71,9 +72,9 @@ def test_clean_week_bullet_is_one_checked_line_and_no_quote():
     assert e["problems"] == []
     assert e["subject"] == "EEOC decisions: week of Nov 2–8, 2026"
     assert e["week"] == "2026-11-02"
-    assert bullet_line(e) == f"- **Department of Veterans Affairs**, decided Oct 29, 2026: {ABOUT} {LINK}"
+    # the line on what the case was about, then the code-written outcome, in one bullet
+    assert bullet_line(e) == f"- **Department of Veterans Affairs**, decided Oct 29, 2026: {ABOUT} {OUTCOME} {LINK}"
     assert ">" not in e["body"] and "“" not in e["body"] and '"' not in e["body"]   # no quote in the email
-    assert "Discrimination was found" not in e["body"] and "modified the decision" not in e["body"]
     assert e["log"][0]["line_from_claude"] is True
     assert not checks.footer_problems(e["body"], N.METHODS_URL, N.REPO, claude=True)
     assert e["body"].count("Claude") == 1 and "past editions" not in e["body"]   # one short footer line, nothing else
@@ -101,7 +102,8 @@ def test_a_line_that_fails_any_check_falls_back_to_the_fields_line():
     for why, about in bad.items():
         e = built(week(about=about))
         assert about not in e["body"], why
-        assert bullet_line(e) == f"- **Department of Veterans Affairs**, decided Oct 29, 2026: {FIELDS_LINE} {LINK}", why
+        assert bullet_line(e) == (f"- **Department of Veterans Affairs**, decided Oct 29, 2026: {FIELDS_LINE} {OUTCOME} "
+                                  f"{LINK}"), why
         assert e["problems"] == [], why
         assert any(h.startswith("line: Claude's about not used") for h in e["log"][0]["held_back"]), why
         assert e["log"][0]["line_from_claude"] is False
@@ -118,7 +120,7 @@ def test_first_sentence_of_what_happened_when_there_is_no_about_line():
     """Digests read before the about field existed."""
     wh = "The complainant, a cook at the U.S. Agency, alleged per se interference. The Commission agreed."
     e = built(week(about=None, what_happened=wh))
-    assert "The complainant, a cook at the U.S. Agency, alleged per se interference. " + LINK in e["body"]
+    assert "The complainant, a cook at the U.S. Agency, alleged per se interference. " + OUTCOME in e["body"]
     assert "The Commission agreed" not in e["body"]
     assert N.first_sentence("A v. B, EEOC No. 12 (2020), said so. Then more.") == "A v. B, EEOC No. 12 (2020), said so."
 
@@ -127,16 +129,63 @@ def test_not_read_or_no_text_uses_the_fields_line_and_never_drops_the_case():
     d, a = week()
     d["results"] = {}
     e = N.build(d, a, lambda url: TEXT)
-    assert FIELDS_LINE + " " + LINK in e["body"] and e["problems"] == []
+    # not read: the outcome falls back to the dataset fields alone
+    assert (FIELDS_LINE + " The Commission changed the result under review. Discrimination was found in this case. "
+            + LINK) in e["body"] and e["problems"] == []
     d["pick_rows"][0]["fields"], d["pick_rows"][0]["telework"] = ["issue_performance_appraisal"], True
-    assert "Issues: a performance appraisal. Telework came up. " + LINK in N.build(d, a, lambda url: TEXT)["body"]
+    assert "Issues: a performance appraisal. Telework came up. The Commission" in N.build(d, a, lambda url: TEXT)["body"]
     d["pick_rows"][0]["fields"], d["pick_rows"][0]["telework"] = [], False
-    assert N.T["fields_none"] + " " + LINK in N.build(d, a, lambda url: TEXT)["body"]
+    assert N.T["fields_none"] + " The Commission" in N.build(d, a, lambda url: TEXT)["body"]
     d, a = week()
     def no_text(url):
         raise ValueError("scan")
     e = N.build(d, a, no_text)
     assert FIELDS_LINE in e["body"] and ABOUT not in e["body"]
+
+
+def test_every_disposition_has_fixed_wording_and_a_matching_changed_flag():
+    for kind, (wording, changed) in N.DISPOSITION.items():
+        out, notes = N.outcome({"commission_changed_result": changed, "discrimination_found": False},
+                               {"commission_decision": kind})
+        assert out == wording and notes == [], kind
+
+
+
+def test_disposition_that_disagrees_with_changed_field_is_not_used():
+    e = built(week(kind="affirmed_agency", changed=True))
+    assert "affirmed" not in e["body"]
+    assert "The Commission changed the result under review. Discrimination was found in this case." in e["body"]
+    assert any("disposition" in h for h in e["log"][0]["held_back"])
+    e = built(week(kind="remanded", changed=False, found=False))
+    assert "remanded" not in e["body"] and "The Commission did not change the result under review." in e["body"]
+    e = built(week(kind="other"))
+    assert "The Commission changed the result under review." in e["body"]
+
+
+
+def test_reconsideration_denied_leaves_the_earlier_finding_in_place():
+    e = built(week(kind="reconsideration_denied", changed=False))
+    assert ("The Commission denied the request for reconsideration, leaving a finding of discrimination in place."
+            in e["body"])
+    assert "repeated arguments" not in e["body"]
+
+
+
+def test_discrimination_sentence_dropped_when_extraction_and_reading_disagree():
+    e = built(week(disagreement="extracted field says discrimination was found; reading the decision says 'not_found'"))
+    assert "Discrimination was found" not in e["body"]
+    assert "The Commission modified the decision under review." in e["body"]
+    assert any(h.startswith("discrimination:") for h in e["log"][0]["held_back"])
+
+
+
+def test_bases_are_not_blocked_and_every_basis_and_issue_field_has_a_label():
+    """Naming the bases is what the case is about (owner, 2026-11-29): no check blocks them."""
+    about = "A cook alleged harassment based on national origin, religion and color when a memorandum was issued."
+    assert about in built(week(about=about))["body"]
+    assert set(N.FIELD_ORDER) == set(N.T["field_labels"])
+    import digest
+    assert set(digest.FIELDS_FOR_EMAIL) == set(N.FIELD_ORDER)
 
 
 def test_no_audit_still_allows_a_line_checked_against_the_decision():

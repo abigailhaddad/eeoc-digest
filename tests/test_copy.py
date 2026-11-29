@@ -20,5 +20,5 @@ def test_no_text_typed_into_code():
 
 
 def test_every_text_key_is_used():
-    # field_labels: looked up by extracted-field name, not by key
-    assert not checks.unused_text_keys(TEXT, ALL_CODE, skip=("field_labels",))
+    # dispositions, field_labels: looked up by Claude's commission_decision value / extracted-field name
+    assert not checks.unused_text_keys(TEXT, ALL_CODE, skip=("dispositions", "field_labels"))

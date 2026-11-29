@@ -4,11 +4,17 @@
 
 Every word of the email is in config/eeoc.yaml (text:), apart from the footer line, which is topic-mail's. Reads the
 digest JSON (digest.py) and the audit JSON (audit.py, digests/proof/<date>.json) and writes a short email: a lead
-with at most one number, one bullet per picked decision (agency, date, one line on what the case was about, a link
-to the decision), an "Unusual this week" list only when a rate is far from the all-decisions rate, and one footer
+with at most one number, one bullet per picked decision (agency, date, one line on what the case was about, the
+outcome sentence(s), a link to the decision), an "Unusual this week" list only when a rate is far from the all-decisions rate, and one footer
 line (topic-mail's footer()). No quotes.
 
-The one line (since 2026-11-29; before, a code-written outcome line and a verbatim quote):
+The outcome (fixed wording, from fields only): what the Commission did (affirmed, reversed, modified, remanded,
+dismissed, granted or denied reconsideration) comes from Claude's reading (commission_decision, a fixed list) and is
+used only if it agrees with the dataset's commission_changed_result, which a different model extracted; otherwise
+the sentence says only whether the Commission changed the result under review. The discrimination sentence comes
+from the dataset's discrimination_found and is left out when Claude's reading disagrees with it.
+
+The line on what the case was about (since 2026-11-29, before the outcome; the verbatim quote is no longer used):
 - Claude's `about` sentence (read.py asks for one of at most MAX_ABOUT_WORDS words), or for a digest read before
   that field existed, the first sentence of its what_happened. Used only if every check passes
   (candidate_problems): verify.line_problems against the decision's text (the word limit; every number and every
@@ -231,6 +237,36 @@ def about(row: dict, res: dict | None, audit_u: dict | None, text: str | None,
     return line, notes
 
 
+# what the Commission did, from Claude's reading (a fixed list), and whether that means the result changed
+DISPOSITION_CHANGES = {"affirmed_agency": False, "reversed_agency": True, "modified": True, "remanded": True,
+                       "dismissed": False, "reconsideration_granted": True, "reconsideration_denied": False}
+DISPOSITION = {k: (T["dispositions"][k], changes) for k, changes in DISPOSITION_CHANGES.items()}   # wording: config/eeoc.yaml
+LEAVES_IN_PLACE = {"affirmed_agency", "reconsideration_denied"}
+
+
+def outcome(row: dict, reading: dict | None) -> tuple[str, list[str]]:
+    """(the outcome sentence(s), notes on anything left out). Fixed wording filled from fields only."""
+    notes = []
+    changed = row.get("commission_changed_result")
+    kind = (reading or {}).get("commission_decision")
+    disp = None
+    if kind in DISPOSITION and DISPOSITION[kind][1] == changed:
+        disp = DISPOSITION[kind][0]
+    else:
+        if kind:
+            notes.append(f"disposition: Claude's '{kind}' not used (no fixed wording, or it disagrees with commission_changed_result={changed})")
+        disp = {True: T["changed"], False: T["not_changed"]}.get(changed)
+        kind = None
+    found = row.get("discrimination_found") is True
+    if found and row.get("disagreement"):
+        notes.append(f"discrimination: {row['disagreement']}")
+        found = False
+    if disp and found and kind in LEAVES_IN_PLACE:
+        return disp[:-1] + T["finding_left_in_place"], notes
+    parts = [x for x in (disp, T["discrimination_found"] if found else None) if x]
+    return (" ".join(parts) or T["no_outcome"]), notes
+
+
 def bullet(row: dict, res: dict | None, audit_u: dict | None, text: str | None) -> tuple[list[str], dict]:
     """(markdown lines, log). The log says which line was used and why anything was held back."""
     log = {"url": row["url"], "held_back": []}
@@ -239,13 +275,19 @@ def bullet(row: dict, res: dict | None, audit_u: dict | None, text: str | None) 
     log["pseudonym_words"] = len(names)
     line, notes = about(row, res, audit_u, text, names, places)
     log["held_back"] += notes
+    out, notes = outcome(row, res["reading"] if res else None)
+    log["held_back"] += notes
+    if p := privacy_problems(out, names, places):   # fixed wording; a failure here is a bug
+        log["held_back"].append("outcome: " + "; ".join(p))
+        out = T["outcome_held_back"]
     label = T["link_numbered"].format(numbers=row["numbers"]) if row.get("numbers") else T["link_unnumbered"]
     link = f"[{label}]({row['url'].replace(' ', '%20')})"
     when = short_date(row.get("decision_date"))
     lead = f"- **{row.get('agency') or T['agency_not_stated']}**" + (T["decided"].format(date=when) if when else "") + ": "
     log["line"] = line
     log["line_from_claude"] = bool(res) and line not in (fields_line(row), T["about_held_back"])
-    return [lead + line + " " + link], log
+    log["outcome"] = out
+    return [lead + line + " " + out + " " + link], log
 
 
 # ---------- the batch ----------
