@@ -63,7 +63,7 @@ def bullet_line(e):
 
 
 LINK = "[No. 2025003782](https://www.eeoc.gov/sites/default/files/decisions/2026_11_04/2025003782%20DEC.pdf)"
-FIELDS_LINE = "Bases alleged include disability and reprisal. Issues: a non-selection or promotion."
+FIELDS_LINE = "Bases alleged include disability and reprisal. Issues: non-selection for a job or promotion."
 OUTCOME = "The Commission modified the decision under review. Discrimination was found in this case."
 
 
@@ -248,3 +248,29 @@ def test_posts_match_hub_contract(tmp_path):
     p = posts.write_post(tmp_path, N.TOPIC, N.SLUG, e["week"], e["subject"], e["body"], "2026-11-09T12:00:00Z")
     assert p == tmp_path / "posts" / "eeoc" / "2026-11-02.md"
     assert not checks.post_problems(tmp_path, {N.SLUG: N.TOPIC})
+
+
+def test_lead_says_when_the_cap_left_some_out():
+    """Example edition of Nov 2-8, 2026: "Below are the ones where..." over 8 decisions, with a ninth that met the
+    rule but wasn't read."""
+    d, a = week()
+    assert "Below are the ones where" in N.build(d, a, lambda url: TEXT)["body"].split("\n\n")[0]
+    d["n_scoring"] = 2
+    lead = N.build(d, a, lambda url: TEXT)["body"].split("\n\n")[0]
+    assert "Below are most of the ones where" in lead and "the weekly cap on decisions read left the rest out" in lead
+    assert len(N.NUMBER.findall(lead)) == 1
+
+
+def test_code_only_line_reads_as_plain_words():
+    assert N.T["fields_none"] == "The basis and issue aren't recorded for this case."
+    assert "extracted" not in N.T["fields_none"]
+    assert N.T["field_labels"]["issue_non_selection_or_promotion"] == "non-selection for a job or promotion"
+
+
+def test_about_prompt_states_the_checks_it_must_pass():
+    """Nov 2-8, 2026 re-read: of 8 about lines, 2 failed on an abbreviation the decision doesn't use (VA, TSA) and 2 on
+    the word limit. The prompt states both checks, with the same limit the code enforces."""
+    import yaml
+    ins = yaml.safe_load((N.ROOT / "config" / "eeoc.yaml").read_text())["prompts"]["instructions"]
+    assert f"more than {N.MAX_ABOUT_WORDS} is rejected" in ins
+    assert "use an abbreviation (VA, TSA, EEO) only if the decision itself uses it" in ins

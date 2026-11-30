@@ -315,7 +315,10 @@ def notable(st: dict) -> list[str]:
 def lead(d: dict, week: dt.date) -> str:
     st = d["stats"]
     when = T["lead_this_week"] if d["first_seen_min"] >= week.isoformat() else T["lead_since_last"]
-    return T["lead"].format(n=st["n"], when=when) + (T["lead_picks"] if d.get("pick_rows") else T["lead_no_picks"])
+    picks = d.get("pick_rows") or []
+    capped = d.get("n_scoring", 0) > len(picks)   # say so up front when the cap left some out
+    tail = (T["lead_picks_capped"] if capped else T["lead_picks"]) if picks else T["lead_no_picks"]
+    return T["lead"].format(n=st["n"], when=when) + tail
 
 
 def style_problems(subj: str, body: str, has_picks: bool, quotes_used: bool) -> list[str]:
