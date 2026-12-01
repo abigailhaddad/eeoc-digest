@@ -46,6 +46,7 @@ def test_a_scheduled_dispatch_acts_as_the_scheduled_run():
     # scheduled: true, because GitHub's schedule fired hours late or not at all. send-mode gives it the scheduled run's
     # arguments (not the dispatch's dry-run default) and notify treats it as a real run. The keepalive already runs on
     # both events; nothing else tells them apart.
+    assert list(WF[True]) == ["workflow_dispatch"]   # no GitHub schedule: only the Worker's dispatch starts the run
     assert WF[True]["workflow_dispatch"]["inputs"]["scheduled"] == {
         "description": "Act as the scheduled run (used by the newsletter-cron Worker)", "type": "boolean", "default": False}
     assert STEP["with"]["scheduled"] == "${{ inputs.scheduled }}"
