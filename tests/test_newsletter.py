@@ -3,6 +3,8 @@ import copy
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import newsletter as N  # noqa: E402
 from topic_mail import checks, posts  # noqa: E402
@@ -70,7 +72,7 @@ OUTCOME = "The Commission modified the decision under review. Discrimination was
 def test_clean_week_bullet_is_one_checked_line_and_no_quote():
     e = built(week())
     assert e["problems"] == []
-    assert e["subject"] == "EEOC decisions: A cook at the Agency's Clinical Center"   # no model: the line, cut
+    assert e["subject"] == "EEOC decisions: Discrimination found in Veterans Affairs case"   # no model: fixed words
     assert e["week"] == "2026-11-02"
     # the line on what the case was about, then the code-written outcome, in one bullet
     assert bullet_line(e) == f"- **Department of Veterans Affairs**, decided Oct 29, 2026: {ABOUT} {OUTCOME} {LINK}"
@@ -345,9 +347,9 @@ def test_subject_no_date_privacy_pronoun_hype_or_quotes():
         assert N.subject_problems(bad, card, TEXT, names, places), bad
 
 
-def test_subject_falls_back_to_the_line_cut_at_a_word_when_no_option_passes():
+def test_subject_falls_back_to_fixed_words_when_no_option_passes():
     e, _ = built_with(["Jefferey's claim, decision modified", "VA cook claim", "Cook claim decided Oct 29"])
-    assert e["subject"] == "EEOC decisions: A cook at the Agency's Clinical Center"
+    assert e["subject"] == "EEOC decisions: Discrimination found in Veterans Affairs case"
     assert e["subject_log"]["chosen"] is None and len(e["subject_log"]["turned_down"]) == 3
     assert e["problems"] == []
 
@@ -360,7 +362,7 @@ def test_subject_model_failure_falls_back_but_the_spending_limit_stops_the_email
     def boom(model, prompt, max_tokens):
         raise RuntimeError("overloaded")
     e = N.build(d, a, lambda url: TEXT, boom)
-    assert e["subject"].startswith("EEOC decisions: A cook") and "overloaded" in e["subject_log"]["error"]
+    assert e["subject"] == "EEOC decisions: Discrimination found in Veterans Affairs case" and "overloaded" in e["subject_log"]["error"]
     fn = fake_call(["Cook's claim, decision modified"], cost=0.5)   # the running tally: actual cost over $0.02
     with pytest.raises(SpendLimitError):
         N.build(d, a, lambda url: TEXT, fn)
@@ -421,11 +423,14 @@ def test_no_picks_subject_is_the_topic_name_alone():
     assert e["subject"] == "EEOC decisions" and not fn.calls and e["problems"] == []
 
 
-def test_held_back_line_gives_the_name_alone_when_no_option_passes():
+def test_held_back_line_gives_the_outcome_or_the_name_alone_when_no_option_passes():
     top, log = N.top_subject({"agency": "Department of Veterans Affairs"}, N.T["about_held_back"], OUTCOME, TEXT,
                              ["Jefferey"], {"Bethesda"}, fake_call(["Bethesda cook's claim"]))
-    assert top is None and N.subject(top) == "EEOC decisions"
+    assert top == "Discrimination found in Veterans Affairs case"   # agency and outcome are not the held-back line
     assert "held back" not in log["card"] and log["turned_down"]
+    top, log = N.top_subject({"agency": "Department of Veterans Affairs"}, N.T["about_held_back"],
+                             N.T["outcome_held_back"], TEXT, ["Jefferey"], {"Bethesda"}, fake_call(["Bethesda cook's claim"]))
+    assert top is None and N.subject(top) == "EEOC decisions"
 
 
 def test_subject_states_a_finding_only_as_the_outcome_does():
@@ -442,3 +447,68 @@ def test_subject_states_a_finding_only_as_the_outcome_does():
     left = N.subject_card({"agency": "United States Postal Service"}, "The complainant sought reconsideration.",
                           "The Commission denied the request for reconsideration, leaving a finding of discrimination in place.")
     assert N.subject_problems("Reconsideration denied, discrimination finding stands", left, None, [], set()) == []
+
+
+# ---------- the fallback subject (2026-12-01): outcome and agency in fixed words ----------
+# The Nov 2-8 example edition's eight bullets (posts/eeoc/2026-11-02.md): agency, line, outcome as published. The old
+# fallback was the line cut at a word ("The complainant, a dental assistant"; "In a complaint against the Postal
+# Service"; "A Postal Service letter carrier alleged the agency").
+NOV_2 = [
+    ("Department of Veterans Affairs", "The complainant, a dental assistant, alleged reprisal when an agency transfer "
+     "memorandum barred EEO complaints and a retention bonus was withheld.", "modified", True,
+     "Discrimination found in Veterans Affairs case"),
+    ("United States Postal Service", "A Postal Service ramp clerk alleged harassment and a manager's disclosure of the "
+     "complainant's EEO complaint; the Agency found no discrimination.", "modified", True,
+     "Discrimination found in Postal Service case"),
+    ("United States Postal Service", "In a complaint against the Postal Service, the complainant sought reconsideration of "
+     "rulings upholding summary judgment, denying attorney's fees, and awarding $3,500 in damages.",
+     "reconsideration_denied", True, "Discrimination finding stands in Postal Service case"),
+    ("United States Postal Service", "A Postal Service letter carrier alleged the agency breached a settlement by keeping "
+     "and using a warning letter; the agency denied breach.", "reversed_agency", False,
+     "Commission reverses decision in Postal Service case"),
+    ("Department of Homeland Security", "The complainant, a Transportation Security Officer, alleged race and disability "
+     "discrimination over shift, accommodation, leave, and firing; the Agency dismissed it as untimely.",
+     "reversed_agency", False, "Commission reverses decision in Homeland Security case"),
+    # "Commission reverses decision in Health and Human Services case" is 59 characters: the outcome sentence alone
+    ("Department of Health and Human Services", "The complainant, a management analyst, alleged disability "
+     "discrimination and reprisal over a denied accommodation; the Agency dismissed it as an MSPB election.",
+     "reversed_agency", False, "The Commission reversed the decision under review"),
+    ("Department of War", "A Defense Commissary Agency ordering technician alleged harassment, including a supervisor's "
+     "offensive remarks, based on national origin, religion, and color; the agency won summary judgment.",
+     "remanded", False, "Commission remands Department of War case"),
+    ("Department of the Air Force", "A lead firefighter alleged race, color, age, and reprisal discrimination in a "
+     "non-selection; the agency adopted a summary judgment of no discrimination.", "remanded", False,
+     "Commission remands Department of the Air Force case"),
+]
+
+
+@pytest.mark.parametrize("agency,line,kind,found,want", NOV_2)
+def test_fallback_subject_nov_2_example(agency, line, kind, found, want):
+    row = {"agency": agency, "commission_changed_result": N.DISPOSITION_CHANGES[kind], "discrimination_found": found}
+    out, _ = N.outcome(row, {"commission_decision": kind})
+    top, log = N.top_subject(row, line, out, None, [], set(), None)
+    assert top == want and log["fallback"] == want
+    assert len(top) <= N.subject_room() and not N.subject_problems(top, log["card"], None, [], set())
+    assert not N.style_problems(N.subject(top), "x\n\n" + N.footer(True), True, False, log["card"])
+
+
+def test_fallback_outcome_sentences_match_the_published_bullets():
+    """The outcomes above are the ones the example edition printed, so the fallback reads the real wording."""
+    from pathlib import Path
+    post = (Path(N.ROOT) / "posts" / "eeoc" / "2026-11-02.md").read_text()
+    for agency, line, kind, found, _ in NOV_2:
+        row = {"agency": agency, "commission_changed_result": N.DISPOSITION_CHANGES[kind], "discrimination_found": found}
+        out, _ = N.outcome(row, {"commission_decision": kind})
+        assert f"{line} {out} [No." in post, line[:40]
+
+
+def test_fallback_every_outcome_has_a_form_and_none_says_more():
+    for k in N.DISPOSITION_CHANGES:
+        assert N.outcome_form(N.T["dispositions"][k]) == N.T["subject_fallback"]["dispositions"][k]
+    assert N.outcome_form(N.T["changed"]) == N.T["subject_fallback"]["changed"]
+    assert N.outcome_form(N.T["not_changed"]) == N.T["subject_fallback"]["not_changed"]
+    assert N.outcome_form(N.T["outcome_held_back"]) is None and N.outcome_form(N.T["no_outcome"]) is None
+    # no agency: the outcome sentence alone
+    top, _ = N.top_subject({"agency": None}, "A clerk alleged reprisal.", N.T["dispositions"]["remanded"], None, [],
+                           set(), None)
+    assert top == "The Commission remanded the case"

@@ -27,8 +27,9 @@ The line on what the case was about (since 2026-11-29, before the outcome; the v
   the decision names next to a state. Agencies are named; people and places are not.
 - subject (2026-11-30, no date): "EEOC decisions: " and a short subject for the top decision that a Haiku call
   writes from that bullet's checked text only (subject_card) and the code checks (subject_problems: no date, every
-  number in that text, every name in it or the decision, the privacy and style rules); otherwise the bullet's line
-  cut at a word (top_subject). "EEOC decisions" alone when no decision was picked.
+  number in that text, every name in it or the decision, the privacy and style rules); otherwise the decision's
+  outcome and agency in fixed words (fallback_subject), and only then the bullet's line cut at a word (top_subject).
+  "EEOC decisions" alone when no decision was picked.
 - style (the whole email, refused if it fails): at most one number in the lead; no digits in headings;
   no date in the subject and no number that isn't in the top decision's text; the subject at most
   SUBJECT_MAX_CHARS; no he/she, hype or reader advice; no double quotation marks;
@@ -311,9 +312,48 @@ def top_subject(row: dict, line: str, out: str, decision: str | None, names: lis
             log["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
             if hasattr(exc, "cost_usd"):   # a failed call is still billed
                 log["cost_usd"] = round(exc.cost_usd, 6)
-    fallback = cut_at_word(line, subject_room()) if line != T["about_held_back"] else ""
+    fallback = fallback_subject(row, out, card, decision, names, places)
+    if not fallback:
+        fallback = cut_at_word(line, subject_room()) if line != T["about_held_back"] else ""
     log["fallback"] = fallback or None
     return (fallback or None), log
+
+
+FALLBACK = T["subject_fallback"]
+
+
+def outcome_form(out: str) -> str | None:
+    """The subject_fallback form for the bullet's outcome sentence(s), or None (held back, or no outcome)."""
+    if T["finding_left_in_place"].strip(" ,.") in out:
+        return FALLBACK["left_in_place"]
+    if T["discrimination_found"] in out:
+        return FALLBACK["found"]
+    for k, sentence in T["dispositions"].items():
+        if sentence in out:
+            return FALLBACK["dispositions"][k]
+    for k in ("changed", "not_changed"):
+        if T[k] in out:
+            return FALLBACK[k]
+    return None
+
+
+def fallback_subject(row: dict, out: str, card: str, decision: str | None, names: list[str],
+                     places: set[str]) -> str:
+    """The top decision's outcome and agency in fixed words (text.subject_fallback): the first that fits
+    subject_room() and passes subject_problems, else the outcome's first sentence if it does; '' when none does."""
+    room = subject_room()
+    form = outcome_form(out)
+    agency = " ".join(str(row.get("agency") or "").split())
+    options = []
+    if form and agency:
+        short = next((agency[len(p):] for p in FALLBACK["agency_prefixes"] if agency.startswith(p)), agency)
+        options += [form.format(agency=a) for a in dict.fromkeys([agency, short])]
+    if out not in (T["outcome_held_back"], T["no_outcome"]):
+        options.append(first_sentence(out).rstrip("."))
+    for o in options:
+        if len(o) <= room and not subject_problems(o, card, decision, names, places):
+            return o
+    return ""
 
 
 # ---------- privacy ----------

@@ -86,6 +86,25 @@ text:
   # the prefix alone when no decision was picked
   subject: "{prefix}: {top}"
   subject_prefix: EEOC decisions
+  # The subject's fallback when no model option fits and passes (newsletter.fallback_subject, 2026-12-01): the top
+  # decision's outcome and agency in fixed words, read off the bullet's own outcome sentence(s) and agency; the agency
+  # as written, then without "Department of", "Department of the" or "United States" in front; then the outcome
+  # sentence alone; then, as before, the bullet's line cut at a word. Before, that cut line was the whole fallback:
+  # "The complainant, a dental assistant" (the Nov 2-8 example's top decision) said neither the outcome nor the agency.
+  subject_fallback:
+    found: "Discrimination found in {agency} case"
+    left_in_place: "Discrimination finding stands in {agency} case"
+    dispositions:
+      affirmed_agency: "Commission affirms decision in {agency} case"
+      reversed_agency: "Commission reverses decision in {agency} case"
+      modified: "Commission modifies decision in {agency} case"
+      remanded: "Commission remands {agency} case"
+      dismissed: "Commission dismisses appeal in {agency} case"
+      reconsideration_granted: "Commission grants reconsideration in {agency} case"
+      reconsideration_denied: "Commission denies reconsideration in {agency} case"
+    changed: "Commission changes result in {agency} case"
+    not_changed: "Commission leaves result in place in {agency} case"
+    agency_prefixes: ["Department of the ", "Department of ", "United States "]
   lead: "EEOC posted {n} federal-sector appeals decisions {when}."
   lead_this_week: this week
   lead_since_last: since the last edition
