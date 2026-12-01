@@ -7,6 +7,8 @@ name: Weekly EEOC decisions digest
 # A scheduled run SENDS it to the topic's subscribers only when the repository variable SEND_ENABLED is "true";
 # otherwise it saves a Buttondown draft. A real send commits posts/eeoc/<week>.md, which
 # data-stories.abigailhaddad.com reads (with a read-only deploy key on this private repo).
+# The newsletter-cron Worker (abigailhaddad/topic-mail cron-trigger/) starts the Monday run on time with a dispatch,
+# scheduled: true, which acts exactly as the scheduled run.
 
 on:
   schedule:
@@ -28,6 +30,10 @@ on:
       digest:
         description: "Build the newsletter from this existing digest (YYYY-MM-DD) instead of running a new one"
         required: false
+      scheduled:
+        description: "Act as the scheduled run (used by the newsletter-cron Worker)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -76,7 +82,7 @@ jobs:
       - name: Newsletter email (Federal Data Stories, topic "EEOC decisions")
         id: newsletter
         continue-on-error: true   # the digest and state are still committed; the run is marked failed below
-        uses: abigailhaddad/topic-mail/.github/actions/send-mode@7c65d3f1c9b25b140b2490a945640b1497d803ae
+        uses: abigailhaddad/topic-mail/.github/actions/send-mode@403906cd2f21644cdf8ec2ed8371ce395027fd9c
         env:
           DIGEST: ${{ inputs.digest }}
         with:
@@ -84,6 +90,7 @@ jobs:
           example: ${{ inputs.example }}
           mode: ${{ inputs.mode }}
           send-enabled: ${{ vars.SEND_ENABLED }}
+          scheduled: ${{ inputs.scheduled }}
           preview-to: ${{ secrets.PREVIEW_TO }}
           default-mode: dry-run
 
@@ -153,11 +160,12 @@ jobs:
   notify:
     needs: weekly
     if: always()
-    uses: abigailhaddad/topic-mail/.github/workflows/notify.yml@7c65d3f1c9b25b140b2490a945640b1497d803ae
+    uses: abigailhaddad/topic-mail/.github/workflows/notify.yml@403906cd2f21644cdf8ec2ed8371ce395027fd9c
     permissions:
       issues: write
     with:
       result: ${{ needs.weekly.result }}
+      scheduled: ${{ inputs.scheduled == true }}
       title: EEOC decisions weekly run failed
       example: ${{ inputs.example == true }}
       mode: ${{ inputs.mode || '' }}

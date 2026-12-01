@@ -6,7 +6,7 @@ from pathlib import Path
 import yaml
 
 TM = "abigailhaddad/topic-mail/.github/"
-PIN = "@7c65d3f1c9b25b140b2490a945640b1497d803ae"
+PIN = "@403906cd2f21644cdf8ec2ed8371ce395027fd9c"
 WF = yaml.safe_load((Path(__file__).resolve().parents[1] / ".github" / "workflows" / "weekly.yml").read_text())
 NOTIFY = WF["jobs"]["notify"]
 STEP = next(s for s in WF["jobs"]["weekly"]["steps"] if s.get("id") == "newsletter")
@@ -39,3 +39,17 @@ def test_notify_job_calls_topic_mail_with_only_issue_permission():
     assert w["title"] == "EEOC decisions weekly run failed"
     assert w["example"] == "${{ inputs.example == true }}" and w["mode"] == "${{ inputs.mode || '' }}"
     assert w["show_event"] is True
+
+
+def test_a_scheduled_dispatch_acts_as_the_scheduled_run():
+    # The newsletter-cron Worker (abigailhaddad/topic-mail cron-trigger/) starts the Monday run with a dispatch,
+    # scheduled: true, because GitHub's schedule fired hours late or not at all. send-mode gives it the scheduled run's
+    # arguments (not the dispatch's dry-run default) and notify treats it as a real run. The keepalive already runs on
+    # both events; nothing else tells them apart.
+    assert WF[True]["workflow_dispatch"]["inputs"]["scheduled"] == {
+        "description": "Act as the scheduled run (used by the newsletter-cron Worker)", "type": "boolean", "default": False}
+    assert STEP["with"]["scheduled"] == "${{ inputs.scheduled }}"
+    assert NOTIFY["with"]["scheduled"] == "${{ inputs.scheduled == true }}"
+    text = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "weekly.yml").read_text()
+    assert text.count("event_name") == 2
+    assert "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')" in text
