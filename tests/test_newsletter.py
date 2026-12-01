@@ -70,7 +70,7 @@ OUTCOME = "The Commission modified the decision under review. Discrimination was
 def test_clean_week_bullet_is_one_checked_line_and_no_quote():
     e = built(week())
     assert e["problems"] == []
-    assert e["subject"] == "EEOC decisions: week of Nov 2–8, 2026"
+    assert e["subject"] == "EEOC decisions: A cook at the Agency's Clinical Center"   # no model: the line, cut
     assert e["week"] == "2026-11-02"
     # the line on what the case was about, then the code-written outcome, in one bullet
     assert bullet_line(e) == f"- **Department of Veterans Affairs**, decided Oct 29, 2026: {ABOUT} {OUTCOME} {LINK}"
@@ -199,11 +199,15 @@ def test_possessive_apostrophes_are_not_quotation_marks():
     assert N.QUOTE_MARKS.search("a 'per se' rule") and N.QUOTE_MARKS.search("a “per se” rule")
 
 
-def test_lead_has_one_number_and_subject_none_besides_dates():
+def test_lead_has_one_number_and_subject_no_date_and_no_number_from_elsewhere():
     e = built(week())
     lead = e["body"].split("\n\n")[0]
     assert len(N.NUMBER.findall(lead)) == 1
-    assert N.style_problems("EEOC decisions: 86 posted, week of Nov 2–8, 2026", e["body"], True, True)
+    top = e["subject_log"]["card"]
+    assert not N.style_problems(e["subject"], e["body"], True, True, top)
+    assert N.style_problems("EEOC decisions: 86 posted", e["body"], True, True, top)   # the lead's count
+    assert N.style_problems("EEOC decisions: week of Nov 2–8, 2026", e["body"], True, True, top)   # a date
+    assert N.style_problems("EEOC decisions: " + "x" * 60, e["body"], True, True, top)   # too long
 
 
 def test_pseudonym_split_across_lines_is_found():
@@ -274,3 +278,131 @@ def test_about_prompt_states_the_checks_it_must_pass():
     ins = yaml.safe_load((N.ROOT / "config" / "eeoc.yaml").read_text())["prompts"]["instructions"]
     assert f"more than {N.MAX_ABOUT_WORDS} is rejected" in ins
     assert "use an abbreviation (VA, TSA, EEO) only if the decision itself uses it" in ins
+
+
+# ---------- the subject (2026-11-30: no date; the top decision, written by Haiku and checked) ----------
+
+def fake_call(options, cost=0.0001):
+    calls = []
+
+    def call(model, prompt, max_tokens):
+        calls.append({"model": model, "prompt": prompt, "max_tokens": max_tokens})
+        return {"options": options}, cost
+    call.calls = calls
+    return call
+
+
+def built_with(options):
+    d, a = week()
+    fn = fake_call(options)
+    return N.build(d, a, lambda url: TEXT, fn), fn
+
+
+def test_subject_is_prefix_and_first_option_that_fits_and_passes():
+    e, fn = built_with(["A cook's per se interference claim, Commission modifies the decision under review and more",
+                        "Cook's per se claim, Commission modifies decision",
+                        "Cook's claim, decision modified"])
+    assert e["subject"] == "EEOC decisions: Cook's per se claim, Commission modifies decision"
+    assert len(e["subject"]) <= N.SUBJECT_MAX_CHARS and e["problems"] == []
+    assert e["subject_log"]["turned_down"][0]["reason"].startswith("longer than")
+    assert fn.calls[0]["model"] == "claude-haiku-5-5"
+
+
+def test_subject_model_sees_only_the_top_bullets_checked_text():
+    e, fn = built_with(["Cook's claim, decision modified"])
+    prompt = fn.calls[0]["prompt"]
+    card = prompt.split("DECISION", 2)[-1]
+    assert ABOUT in card and OUTCOME in card and "Department of Veterans Affairs" in card
+    for left_out in ("Oct 29", "2026", "2025003782", HEADLINE, "WHAT-HAPPENED-PROSE", "RELIEF-PROSE", "POINT-PROSE",
+                     "Jefferey", "Bethesda"):
+        assert left_out not in card, left_out
+    assert f"At most {N.subject_room()} characters" in prompt and "EEOC decisions: " in prompt
+    assert f"about {N.SUBJECT_STAGE['aim']}" in prompt and N.SUBJECT_STAGE["aim"] < N.subject_room()
+    assert "<<" not in prompt
+
+
+def test_subject_numbers_must_be_in_the_top_decisions_text():
+    card = N.subject_card({"agency": "USPS"}, "The complainant was awarded $3,500 in damages.", OUTCOME)
+    assert N.subject_problems("Complainant awarded $3,500", card, TEXT, [], set()) == []
+    assert N.subject_problems("Complainant awarded $35,000", card, TEXT, [], set())
+    assert N.subject_problems("Complainant awarded three times", card, TEXT, [], set())   # number words too
+    assert N.subject_problems("Cook's claim, 86 decisions posted", card, TEXT, [], set())
+
+
+def test_subject_names_must_be_in_the_top_decisions_text_or_the_decision():
+    card = N.subject_card({"agency": "Department of Veterans Affairs"}, ABOUT, OUTCOME)
+    assert N.subject_problems("Clinical Center cook's claim", card, TEXT, [], set()) == []
+    assert N.subject_problems("VA cook's claim, decision modified", card, TEXT, [], set())   # not as written
+    assert N.subject_problems("Cook's claim against Navy", card, None, [], set())
+
+
+def test_subject_no_date_privacy_pronoun_hype_or_quotes():
+    card = N.subject_card({"agency": "Department of Veterans Affairs"}, ABOUT, OUTCOME)
+    names, places = N.caption_names(TEXT), N.place_names(TEXT)
+    for bad in ("Cook's claim decided Oct 29", "Cook's claim, Nov 2026", "Cook's claim in 2026",
+                "Jefferey's claim, decision modified", "Bethesda cook's claim", "Maryland cook's claim",
+                "Cook wins her claim", "Landmark cook claim", "Cook's 'per se' claim", "Did the cook win?"):
+        assert N.subject_problems(bad, card, TEXT, names, places), bad
+
+
+def test_subject_falls_back_to_the_line_cut_at_a_word_when_no_option_passes():
+    e, _ = built_with(["Jefferey's claim, decision modified", "VA cook claim", "Cook claim decided Oct 29"])
+    assert e["subject"] == "EEOC decisions: A cook at the Agency's Clinical Center"
+    assert e["subject_log"]["chosen"] is None and len(e["subject_log"]["turned_down"]) == 3
+    assert e["problems"] == []
+
+
+def test_subject_model_failure_or_cap_never_stops_the_email(monkeypatch):
+    d, a = week()
+
+    def boom(model, prompt, max_tokens):
+        raise RuntimeError("overloaded")
+    e = N.build(d, a, lambda url: TEXT, boom)
+    assert e["subject"].startswith("EEOC decisions: A cook") and "overloaded" in e["subject_log"]["error"]
+    monkeypatch.setitem(N.SUBJECT_STAGE, "max_usd", 0.0)
+    fn = fake_call(["Cook's claim, decision modified"])
+    e = N.build(d, a, lambda url: TEXT, fn)
+    assert not fn.calls and "cap" in e["subject_log"]["error"] and e["subject"].startswith("EEOC decisions: A cook")
+
+
+def test_cut_at_word_has_no_ellipsis_dangling_word_or_trailing_comma():
+    s = "The complainant, a dental assistant, alleged reprisal when an agency memo barred EEO complaints."
+    for n in range(10, 80):
+        out = N.cut_at_word(s, n)
+        assert len(out) <= n and "…" not in out and not out.endswith((",", ".", ";"))
+        assert out == "" or s.startswith(out)
+        if out:
+            assert out.split()[-1].lower() not in N._DANGLING
+            assert s[len(out):len(out) + 1] in (" ", ",", ".", ""), out   # cut at a word, never inside one
+    assert N.cut_at_word("Short line.", 50) == "Short line"
+
+
+def test_no_picks_subject_is_the_topic_name_alone():
+    d, a = week()
+    d["pick_rows"], d["results"], d["n_scoring"] = [], {}, 0
+    fn = fake_call(["anything"])
+    e = N.build(d, a, lambda url: TEXT, fn)
+    assert e["subject"] == "EEOC decisions" and not fn.calls and e["problems"] == []
+
+
+def test_held_back_line_gives_the_name_alone_when_no_option_passes():
+    top, log = N.top_subject({"agency": "Department of Veterans Affairs"}, N.T["about_held_back"], OUTCOME, TEXT,
+                             ["Jefferey"], {"Bethesda"}, fake_call(["Bethesda cook's claim"]))
+    assert top is None and N.subject(top) == "EEOC decisions"
+    assert "held back" not in log["card"] and log["turned_down"]
+
+
+def test_subject_states_a_finding_only_as_the_outcome_does():
+    """Nov 2-8 edition, live: Haiku wrote "Postal Service ramp clerk, harassment found" for a decision whose outcome
+    says "Discrimination was found in this case" and whose line says the clerk alleged harassment."""
+    card = N.subject_card({"agency": "United States Postal Service"},
+                          "A Postal Service ramp clerk alleged harassment; the Agency found no discrimination.", OUTCOME)
+    assert N.subject_problems("Postal Service ramp clerk, harassment found", card, None, [], set())
+    assert N.subject_problems("Postal Service ramp clerk, discrimination found", card, None, [], set()) == []
+    no_finding = N.subject_card({"agency": "United States Postal Service"}, "A Postal Service ramp clerk alleged harassment.",
+                                "The Commission remanded the case.")
+    assert N.subject_problems("Postal Service ramp clerk, discrimination found", no_finding, None, [], set())
+    assert N.subject_problems("Postal Service ramp clerk wins remand", no_finding, None, [], set())
+    left = N.subject_card({"agency": "United States Postal Service"}, "The complainant sought reconsideration.",
+                          "The Commission denied the request for reconsideration, leaving a finding of discrimination in place.")
+    assert N.subject_problems("Reconsideration denied, discrimination finding stands", left, None, [], set()) == []

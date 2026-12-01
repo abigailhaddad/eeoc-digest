@@ -31,6 +31,42 @@ prompts:
     <decision>
     {text}
     </decision>
+# subject (2026-11-30): the email subject, written for the top decision (the first bullet) AFTER its checks, from
+# that bullet's checked text only (agency, the line on what the case was about, the outcome sentence(s); not the
+# date). Same pattern as abigailhaddad/federal-ja-documents' digest subject. The code puts text.subject_prefix and
+# ": " in front, takes the first option that fits newsletter.SUBJECT_MAX_CHARS and passes newsletter.subject_problems,
+# and otherwise uses the bullet's line cut at a word. <<MAX>>, <<AIM>> and <<PREFIX>> are filled in by the code. Haiku cannot
+# count characters, so it is asked for three options, longest to shortest, aiming at aim characters, well under the
+# limit (asked for the limit itself, most first and second options ran over on the Nov 2-8 edition). max_usd caps one
+# call's worst-case cost.
+subject:
+  model: claude-haiku-5-5
+  max_tokens: 400
+  aim: 40
+  max_usd: 0.02
+  prompt: |-
+    You write the email subject line for "EEOC decisions", a weekly email about federal-sector appeals decisions of the U.S. Equal Employment Opportunity Commission. The code puts "<<PREFIX>>" in front of what you write, so write ONLY the rest.
+
+    Rules:
+    - At most <<MAX>> characters, counting spaces; aim for about <<AIM>>. Shorter is fine.
+    - No date. No emoji. No hype words ("landmark", "shocking", "stunning", "remarkable"). No question marks, exclamation marks or quotation marks.
+    - Use only facts in the DECISION below. Do not add anything from outside knowledge.
+    - Keep the outcome exactly as strong as the DECISION states it: "remanded" is not "won", "modified" is not "reversed". Say discrimination was found only if the DECISION says so, and never turn an allegation into a finding (alleged harassment is not "harassment found"). No "wins" or "loses".
+    - Any number or dollar figure must be copied from the DECISION. Do not write a number the DECISION does not state.
+    - Use names and abbreviations exactly as the DECISION writes them: never shorten an agency to initials the DECISION does not use (not "VA" for "Department of Veterans Affairs"). When the agency's name is long, leave it out and lead with the job. Never name a person or a place. Say "complainant", never he, she, his or her.
+    - Plain words, sentence case, no ending period.
+
+    Format: who brought the case or what job, what was alleged, and what the Commission did. Example shape: 'Postal Service clerk's reprisal claim, Commission finds discrimination'.
+
+    Give THREE options, from longest to shortest, each a complete subject in this format. The first about <<AIM>> characters, the second clearly shorter, the last about 30 characters. Every option must keep what the Commission did. The code uses the first option that fits and passes its checks.
+
+    DECISION
+  # what the model sees after the prompt: the top bullet's checked text (newsletter.subject_card); a held-back
+  # line is left out
+  card_agency: "Agency: {agency}"
+  card_line: "What the case was about: {line}"
+  card_outcome: "Outcome: {outcome}"
+
 # text: every word of the "EEOC decisions" email, all written by code (src/newsletter.py fills the {placeholders}),
 #   except the footer line, which is topic-mail's (its text.yaml).
 #   tag            the Buttondown tag, exactly (topic-mail sends to it; posts/eeoc/*.md front matter carries it)
@@ -41,7 +77,11 @@ prompts:
 text:
   example_prefix: "[Example] "            # example drafts and test copies
   tag: EEOC decisions
-  subject: "EEOC decisions: week of {week}"
+  # the subject (no date, 2026-11-30): the prefix and a short subject for the top decision (the subject: stage
+  # above), or, when none of its options fits and passes the checks, that decision's checked line cut at a word;
+  # the prefix alone when no decision was picked
+  subject: "{prefix}: {top}"
+  subject_prefix: EEOC decisions
   lead: "EEOC posted {n} federal-sector appeals decisions {when}."
   lead_this_week: this week
   lead_since_last: since the last edition

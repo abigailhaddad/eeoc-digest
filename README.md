@@ -16,7 +16,7 @@ Unofficial; not affiliated with EEOC. Code keeps complainants' pseudonyms, state
 - [`data.py`](src/data.py): the decisions first listed since the last digest
 - [`stats.py`](src/stats.py): counts from the extracted fields, no model
 - [`pick.py`](src/pick.py): which decisions are read in full, by a fixed score
-- [`config/eeoc.yaml`](config/eeoc.yaml): Claude's prompts, model and settings, used by [`read.py`](src/read.py) and [`digest.py`](src/digest.py), and every word of the email (topic name, subject, outcome sentences, the code-only line about a case) except the footer line, which comes from [topic-mail](https://github.com/abigailhaddad/topic-mail)
+- [`config/eeoc.yaml`](config/eeoc.yaml): Claude's prompts, model and settings, used by [`read.py`](src/read.py), [`digest.py`](src/digest.py) and [`newsletter.py`](src/newsletter.py) (the subject), and every word of the email (topic name, subject, outcome sentences, the code-only line about a case) except the footer line, which comes from [topic-mail](https://github.com/abigailhaddad/topic-mail)
 - [`verify.py`](src/verify.py) and [`audit.py`](src/audit.py): every quote in the digest, and the email's one line about each case, checked against the decision, then again against a second download
 - [`newsletter.py`](src/newsletter.py): the email, with its privacy and style checks
 

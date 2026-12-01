@@ -25,8 +25,13 @@ The line on what the case was about (since 2026-11-29, before the outcome; the v
   issues flagged), so a case is never dropped. The run log (out/<week>_eeoc.log.json) says which was used and why.
 - privacy: no complainant pseudonym (read from the decision's caption), no state name, and no city that
   the decision names next to a state. Agencies are named; people and places are not.
-- style (the whole email, refused if it fails): at most one number in the lead; no digits in headings
-  and none in the subject apart from the dates; no he/she, hype or reader advice; no double quotation marks;
+- subject (2026-11-30, no date): "EEOC decisions: " and a short subject for the top decision that a Haiku call
+  writes from that bullet's checked text only (subject_card) and the code checks (subject_problems: no date, every
+  number in that text, every name in it or the decision, the privacy and style rules); otherwise the bullet's line
+  cut at a word (top_subject). "EEOC decisions" alone when no decision was picked.
+- style (the whole email, refused if it fails): at most one number in the lead; no digits in headings;
+  no date in the subject and no number that isn't in the top decision's text; the subject at most
+  SUBJECT_MAX_CHARS; no he/she, hype or reader advice; no double quotation marks;
   the footer is the last line and the only mention of Claude.
 
 --mode dry-run (default) writes out/<week>_eeoc.md only. draft saves a Buttondown draft; send sends to
@@ -39,6 +44,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -50,7 +56,9 @@ import yaml  # noqa: E402
 import topic_mail  # noqa: E402
 from topic_mail import how_url, posts  # noqa: E402
 
-T = yaml.safe_load((ROOT / "config" / "eeoc.yaml").read_text(encoding="utf-8"))["text"]   # every word of the email
+CONFIG = yaml.safe_load((ROOT / "config" / "eeoc.yaml").read_text(encoding="utf-8"))
+T = CONFIG["text"]   # every word of the email
+SUBJECT_STAGE = CONFIG["subject"]   # the subject's model, cap and prompt
 TOPIC, SLUG = T["tag"], "eeoc"
 METHODS_URL = how_url(SLUG)
 REPO = "https://github.com/abigailhaddad/eeoc-digest"   # the one place the repo URL is written
@@ -81,7 +89,14 @@ HYPE = re.compile(r"\b(landmark|sweeping|historic|dramatic(?:ally)?|unprecedente
 ADVICE = re.compile(r"\b(you|your|readers?|subscribers?|worth (?:reading|watching|noting|following)|keep an eye|"
                     r"stay tuned|watch for|look out)\b", re.I)
 NUMBER = re.compile(r"\$?\d[\d,]*(?:\.\d+)?%?")
-DATE_IN_SUBJECT = re.compile(r"[A-Z][a-z]{2} \d{1,2}(?:–\d{1,2})?(?: – [A-Z][a-z]{2} \d{1,2})?, \d{4}")
+# a date in a subject: a month name or abbreviation next to a number, a year, or a numeric date (2026-11-30: no
+# date in any subject; the email's own date shows it)
+DATE_IN_SUBJECT = re.compile(r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.? \d|"
+                             r"\b(?:19|20)\d\d\b|\b\d{1,2}/\d{1,2}\b")
+FINDING = re.compile(r"\b(found|finds?|finding)\b", re.I)
+WIN_LOSE = re.compile(r"\b(wins?|won|loses?|lost|victory|defeat)\b", re.I)
+NUMBER_WORDS = re.compile(r"\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|dozens?|hundreds?|"
+                          r"thousands?|millions?|billions?)\b", re.I)
 
 
 # ---------- dates ----------
@@ -101,14 +116,195 @@ def short_date(s: str) -> str:
     return f"{x:%b} {x.day}, {x.year}"
 
 
-def short_week(start: dt.date) -> str:
-    end = start + dt.timedelta(days=6)
-    return (f"{start:%b} {start.day}–{end.day}, {end.year}" if start.month == end.month
-            else f"{start:%b} {start.day} – {end:%b} {end.day}, {end.year}")
+# ---------- the subject ----------
+# "EEOC decisions: <short subject for the top decision>" (2026-11-30: no date). Most inboxes show 60-70 characters
+# on a phone; federal-ja-documents' digest uses the same cap.
+SUBJECT_MAX_CHARS = 70
+# Words a subject cut at a word should not end on ("... alleged reprisal and" reads as broken); federal-ja-documents'
+# render.py list, plus the joining words EEOC lines use ("alleged that", "when", "over").
+_DANGLING = frozenset({"a", "an", "and", "or", "of", "the", "for", "on", "in", "to", "at", "by", "with", "under",
+                       "after", "from", "as", "its", "their", "while", "amid", "up",
+                       "that", "when", "over", "but", "because", "who", "which", "into", "about", "including",
+                       "alleged", "sought", "claimed"})
 
 
-def subject(week: dt.date) -> str:
-    return T["subject"].format(week=short_week(week))
+def subject_prefix() -> str:
+    """The subject up to the model-written part ('EEOC decisions: ')."""
+    return T["subject"].format(prefix=T["subject_prefix"], top="")
+
+
+def subject_room() -> int:
+    """Characters left for the part after the prefix."""
+    return SUBJECT_MAX_CHARS - len(subject_prefix())
+
+
+def cut_at_word(s: str, n: int) -> str:
+    """s without its ending period, cut at a word boundary to at most n characters, with no ellipsis and no
+    dangling small word or punctuation at the cut. Empty if not even one word fits."""
+    s = " ".join((s or "").split()).rstrip(".")
+    if len(s) <= n:
+        return s
+    words = s[:n].split()
+    if s[n] != " " and words:   # the last word was cut through: drop it
+        words.pop()
+    while words and (words[-1].lower().strip(",;:") in _DANGLING or words[-1] in {"—", "-", "–"}):
+        words.pop()
+    return " ".join(words).rstrip(",;:—–-")
+
+
+def subject(top: str | None) -> str:
+    """The prefix and the top decision's short subject; the topic name alone when no decision was picked."""
+    if not top:
+        return T["subject_prefix"]
+    return T["subject"].format(prefix=T["subject_prefix"], top=top)
+
+
+def subject_card(row: dict, line: str, out: str) -> str:
+    """What the subject model sees: the top bullet's checked text only (agency, the line on what the case was about,
+    the outcome sentence(s)), not the date or the docket number, so a subject can say nothing the bullet does not."""
+    parts = [SUBJECT_STAGE["card_agency"].format(agency=row.get("agency") or T["agency_not_stated"])]
+    if line != T["about_held_back"]:
+        parts.append(SUBJECT_STAGE["card_line"].format(line=line))
+    if out != T["outcome_held_back"]:
+        parts.append(SUBJECT_STAGE["card_outcome"].format(outcome=out))
+    return "\n".join(parts)
+
+
+def numbers_not_in(s: str, hay: str) -> list[str]:
+    """Numbers in s (digits, commas ignored; number words such as "three") that hay doesn't contain."""
+    flat = hay.replace(",", "")
+    out = []
+    for tok in NUMBER.findall(s):
+        digits = tok.strip("$%").replace(",", "").rstrip(".")
+        if not re.search(r"(?<![\d.])" + re.escape(digits) + r"(?!\d)", flat):
+            out.append(tok)
+    out += [w for w in NUMBER_WORDS.findall(s) if not re.search(rf"\b{re.escape(w)}\b", hay, re.I)]
+    return out
+
+
+def subject_problems(s: str, card: str, decision: str | None, names: list[str], places: set[str]) -> list[str]:
+    """Problems with a model-written subject for the top decision (empty list = fine): no date; every number in the
+    bullet's checked text (card); every capitalized word after the first in that text or the decision; the email's
+    privacy, quotation-mark and style rules; no question or exclamation mark."""
+    from verify import CAPITALIZED, PagedText, norm
+    out = []
+    if m := DATE_IN_SUBJECT.search(s):
+        out.append(f"date {m.group(0)!r}")
+    out += [f"number {t!r} not in the top decision's text" for t in numbers_not_in(s, card)]
+    hay = norm(card) + " " + (PagedText(decision).full if decision else "")
+    for i, w in enumerate(s.split()):
+        for tok in CAPITALIZED.findall(norm(w)):
+            tok = re.sub(r"'s$", "", tok).rstrip(".'-")
+            if not tok or re.search(r"(?<![A-Za-z])" + re.escape(tok) + r"(?![a-z])", hay):
+                continue
+            # the first word is capitalized for sentence case: fine if the text has it in lower case ("Cook")
+            if i == 0 and re.search(rf"(?<![A-Za-z]){re.escape(tok.lower())}(?![a-z])", hay):
+                continue
+            out.append(f"name {tok!r} not in the top decision's text")
+    out += privacy_problems(s, names, places)
+    if QUOTE_MARKS.search(s):
+        out.append("quotation marks")
+    for name, rx in (("pronoun", PRONOUN), ("hype", HYPE), ("advice", ADVICE)):
+        if m := rx.search(s):
+            out.append(f"{name} {m.group(0)!r}")
+    if "?" in s or "Claude" in s:
+        out.append("question mark or Claude")
+    # a finding only as the outcome states one ("Discrimination was found in this case"), and only of discrimination:
+    # "harassment found" turned an allegation into a finding (Haiku, Nov 2-8 edition, Postal Service ramp clerk)
+    found_in_outcome = T["discrimination_found"] in card or T["finding_left_in_place"].strip(" ,.") in card
+    if FINDING.search(s) and not (found_in_outcome and re.search(r"\bdiscrimination\b", s, re.I)):
+        out.append(f"a finding the outcome doesn't state: {FINDING.search(s).group(0)!r}")
+    if m := WIN_LOSE.search(s):
+        out.append(f"win or lose {m.group(0)!r}")
+    return out
+
+
+def choose_subject(options, card: str, decision: str | None, names: list[str], places: set[str],
+                   max_chars: int) -> tuple[str | None, list[dict]]:
+    """(the first option at most max_chars long that passes subject_problems, or None; the options turned down,
+    with reasons). The model is asked for its options longest first."""
+    turned_down = []
+    for o in options or []:
+        o = " ".join(str(o or "").split()).rstrip(".")
+        if o.startswith(subject_prefix()):
+            o = o[len(subject_prefix()):].strip()
+        if not o:
+            continue
+        problems = subject_problems(o, card, decision, names, places)
+        if len(o) > max_chars:
+            problems.insert(0, f"longer than {max_chars} characters ({len(o)})")
+        if not problems:
+            return o, turned_down
+        turned_down.append({"value": o, "reason": "; ".join(problems)})
+    return None, turned_down
+
+
+SUBJECT_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["options"],
+                  "properties": {"options": {"type": "array", "items": {"type": "string"}}}}
+
+
+def subject_prompt(card: str) -> str:
+    return (SUBJECT_STAGE["prompt"].replace("<<MAX>>", str(subject_room())).replace("<<PREFIX>>", subject_prefix())
+            .replace("<<AIM>>", str(SUBJECT_STAGE["aim"]))
+            + "\n\n" + card)
+
+
+def worst_cost(prompt: str) -> float:
+    """An upper bound on one subject call's cost: about 3 characters a token in, max_tokens out (full price)."""
+    from read import PRICES
+    pin, pout = PRICES[SUBJECT_STAGE["model"]]
+    return (len(prompt) / 3 * pin + SUBJECT_STAGE["max_tokens"] * pout) / 1e6
+
+
+def anthropic_call(model: str, prompt: str, max_tokens: int) -> tuple[dict, float]:
+    """One subject call (not batched, thinking off: Haiku otherwise spends max_tokens thinking): ({"options": [...]},
+    cost in dollars). Raises on refusal or truncation, with the cost of the failed call as the error's cost_usd."""
+    from read import PRICES, make_client
+    msg = make_client().messages.create(
+        model=model, max_tokens=max_tokens, messages=[{"role": "user", "content": prompt}],
+        thinking={"type": "disabled"}, output_config={"format": {"type": "json_schema", "schema": SUBJECT_SCHEMA}})
+    pin, pout = PRICES[model]
+    cost = (msg.usage.input_tokens * pin + msg.usage.output_tokens * pout) / 1e6
+    if msg.stop_reason in ("refusal", "max_tokens"):
+        err = RuntimeError(f"stop_reason {msg.stop_reason}")
+        err.cost_usd = cost
+        raise err
+    return json.loads("".join(b.text for b in msg.content if b.type == "text")), cost
+
+
+def subject_options(card: str, call_fn) -> tuple[list[str], float]:
+    """One cheap call (the subject: stage) for the top decision: up to three subjects, longest first, and its cost.
+    Refuses (raises) when the worst-case cost is over the stage's max_usd. choose_subject decides which is used."""
+    prompt = subject_prompt(card)
+    if worst_cost(prompt) > SUBJECT_STAGE["max_usd"]:
+        raise RuntimeError(f"worst-case cost {worst_cost(prompt):.4f} over the cap {SUBJECT_STAGE['max_usd']}")
+    raw, cost = call_fn(SUBJECT_STAGE["model"], prompt, SUBJECT_STAGE["max_tokens"])
+    return [" ".join(str(o or "").split()) for o in (raw or {}).get("options") or []], cost
+
+
+def top_subject(row: dict, line: str, out: str, decision: str | None, names: list[str], places: set[str],
+                call_fn=None) -> tuple[str | None, dict]:
+    """(the part after the prefix for the top decision, or None; the log). The model's first option that passes,
+    else the bullet's checked line cut at a word, else None (the line was held back). Any model failure (cap,
+    error, bad output) falls back; it never stops the email."""
+    card = subject_card(row, line, out)
+    log: dict = {"card": card}
+    if call_fn is None:
+        log["model"] = "not called"
+    else:
+        try:
+            options, cost = subject_options(card, call_fn)
+            written, turned_down = choose_subject(options, card, decision, names, places, subject_room())
+            log.update(options=options, chosen=written, turned_down=turned_down, cost_usd=round(cost, 6))
+            if written:
+                return written, log
+        except Exception as exc:
+            log["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
+            if hasattr(exc, "cost_usd"):   # a failed call is still billed
+                log["cost_usd"] = round(exc.cost_usd, 6)
+    fallback = cut_at_word(line, subject_room()) if line != T["about_held_back"] else ""
+    log["fallback"] = fallback or None
+    return (fallback or None), log
 
 
 # ---------- privacy ----------
@@ -321,10 +517,16 @@ def lead(d: dict, week: dt.date) -> str:
     return T["lead"].format(n=st["n"], when=when) + tail
 
 
-def style_problems(subj: str, body: str, has_picks: bool, quotes_used: bool) -> list[str]:
+def style_problems(subj: str, body: str, has_picks: bool, quotes_used: bool, top_text: str = "") -> list[str]:
+    """The whole email's rules. top_text is the top decision's checked text (subject_card): the only place a number
+    in the subject may come from."""
     out = []
-    if re.search(r"\d", DATE_IN_SUBJECT.sub("", subj)):
-        out.append(f"subject has a number besides the dates: {subj!r}")
+    if DATE_IN_SUBJECT.search(subj):
+        out.append(f"subject has a date: {subj!r}")
+    if bad := numbers_not_in(subj, top_text):
+        out.append(f"subject has a number not in the top decision's text: {bad!r}")
+    if len(subj) > SUBJECT_MAX_CHARS:
+        out.append(f"subject longer than {SUBJECT_MAX_CHARS} characters")
     paras = body.split("\n\n")
     if len(NUMBER.findall(paras[0])) > 1:
         out.append("lead has more than one number")
@@ -347,11 +549,13 @@ def style_problems(subj: str, body: str, has_picks: bool, quotes_used: bool) -> 
     return out
 
 
-def build(d: dict, audit: dict | None, text_of) -> dict:
-    """{"subject", "body", "week", "log"}. text_of(url) returns the decision's text (or raises)."""
+def build(d: dict, audit: dict | None, text_of, call_fn=None) -> dict:
+    """{"subject", "body", "week", "log", "subject_log", "problems"}. text_of(url) returns the decision's text (or
+    raises). call_fn(model, prompt, max_tokens) -> (dict, cost) writes the subject's options (anthropic_call); None
+    means no model call, so the subject is the top decision's checked line cut at a word."""
     week = edition_week(d)
     per_url = (audit or {}).get("per_url", {})
-    lines, logs = [lead(d, week), ""], []
+    lines, logs, top = [lead(d, week), ""], [], None
     for row in d.get("pick_rows", []):
         try:
             text = text_of(row["url"])
@@ -361,6 +565,8 @@ def build(d: dict, audit: dict | None, text_of) -> dict:
         b, log = bullet(row, d["results"].get(row["url"]), per_url.get(row["url"]), text)
         lines += b
         logs.append(log)
+        if top is None:   # the first bullet is the top decision (pick.py's order)
+            top = (row, log, text)
     extra = d.get("n_scoring", 0) - len(d.get("pick_rows", []))
     if extra > 0:
         lines += ["", (T["more_one"] if extra == 1 else T["more_many"]).format(n=extra, cap=len(d["pick_rows"]))]
@@ -371,8 +577,14 @@ def build(d: dict, audit: dict | None, text_of) -> dict:
     quotes_used = False   # the email carries no quotes (2026-11-29)
     lines += ["", footer(has_picks)]
     body = "\n".join(lines) + "\n"
-    subj = subject(week)
-    probs = style_problems(subj, body, has_picks, quotes_used)
+    top_text, subject_log, written = "", {"top": None}, None
+    if top:
+        row, log, text = top
+        names, places = (caption_names(text), place_names(text)) if text else ([], set())
+        written, subject_log = top_subject(row, log["line"], log["outcome"], text, names, places, call_fn)
+        top_text = subject_log["card"]
+    subj = subject(written)
+    probs = style_problems(subj, body, has_picks, quotes_used, top_text)
     every_name = []
     for row in d.get("pick_rows", []):
         try:
@@ -381,7 +593,8 @@ def build(d: dict, audit: dict | None, text_of) -> dict:
             pass
     probs += [f"privacy: {p}" for p in privacy_problems(body, every_name, set())
               if not p.startswith("state")]   # agency names may hold a state; quotes were checked above
-    return {"subject": subj, "body": body, "week": week.isoformat(), "log": logs, "problems": probs}
+    return {"subject": subj, "body": body, "week": week.isoformat(), "log": logs, "subject_log": subject_log,
+            "problems": probs}
 
 
 def main(argv=None) -> int:
@@ -392,6 +605,8 @@ def main(argv=None) -> int:
     ap.add_argument("--example", action="store_true", help="label the draft an example; never the week's edition")
     ap.add_argument("--preview-to", action="append", default=[], help="with --mode draft: email a test copy here")
     ap.add_argument("--out", type=Path, default=Path("out"))
+    ap.add_argument("--no-subject-model", action="store_true",
+                    help="no model call for the subject: use the top decision's checked line cut at a word")
     a = ap.parse_args(argv)
     if a.preview_to and a.mode != "draft":
         ap.error("--preview-to needs --mode draft (a test copy of a draft, never a send)")
@@ -405,12 +620,15 @@ def main(argv=None) -> int:
     audit = json.loads(proof.read_text()) if proof.exists() else None
     if audit is None:
         print(f"no audit JSON at {proof}: every quote is held back", file=sys.stderr)
+    from read import load_env
     from text import decision_text
-    e = build(d, audit, decision_text)
+    load_env()
+    call_fn = None if a.no_subject_model or not os.environ.get("ANTHROPIC_API_KEY") else anthropic_call
+    e = build(d, audit, decision_text, call_fn)
     a.out.mkdir(parents=True, exist_ok=True)
     stem = a.out / f"{e['week']}_{SLUG}"
     stem.with_suffix(".md").write_text(e["subject"] + "\n\n" + e["body"], encoding="utf-8")
-    stem.with_suffix(".log.json").write_text(json.dumps({k: e[k] for k in ("week", "log", "problems")}, indent=1))
+    stem.with_suffix(".log.json").write_text(json.dumps({k: e[k] for k in ("week", "subject", "subject_log", "log", "problems")}, indent=1))
     for lg in e["log"]:
         if lg.get("held_back") or lg.get("text_error"):
             print(json.dumps(lg), file=sys.stderr)
