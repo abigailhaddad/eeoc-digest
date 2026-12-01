@@ -3,14 +3,15 @@
   1. New = files first listed after the baseline and not yet digested (data.new_batch).
   2. Counts come straight from the extracted fields (stats.py); no model involved.
   3. Picks: a fixed rule on those fields, capped at --k (pick.py).
-  4. Fetch each pick's text, count tokens (free), refuse to submit above --cap.
+  4. Fetch each pick's text, count tokens (free); an estimate above --cap stops the run (exit nonzero, nothing
+     written or sent), and so does an actual batch cost above --cap.
   5. One Message Batch (50% price): one read per pick.
   6. Verify every quote against its document and page; compare the model's reading of
      "was discrimination found" with the extracted field.
   7. Write digests/<date>.md and .json; mark the files digested.
 
 The GitHub issue (email) is created by the workflow from the digest file.
-Usage: python src/digest.py [--k 8] [--cap 3] [--dry-run] [--no-read]
+Usage: python src/digest.py [--k 8] [--cap 5] [--dry-run] [--no-read]
 """
 from __future__ import annotations
 
@@ -37,6 +38,12 @@ from verify import check  # noqa: E402
 
 MODEL, EFFORT = read.CONFIG["model"], read.CONFIG["effort"]   # config/eeoc.yaml
 EST_OUTPUT_PER_REQUEST = 4000
+# --cap default, USD per run (the batch's estimate up front, and its actual cost after). Evidence (2026-12-01): the only
+# run that has read decisions, 2026-11-08 (Actions run 42527698548, 8 decisions, 72,274 input tokens), estimated
+# $0.46 and cost $0.29 (digests/2026-11-08.json); every later run through 2026-12-01 had nothing new. At most
+# decisions_read_per_week (8) are read, so spend grows only with decision length: $5 is ~11x that estimate and would
+# take ~8 decisions averaging ~300k input tokens. Was $3 until 2026-12-01.
+DEFAULT_CAP_USD = 5.0
 FIELDS_FOR_EMAIL = ("basis_disability", "basis_reprisal", "basis_race", "basis_sex", "basis_age",
                     "issue_non_selection_or_promotion", "issue_performance_appraisal")
 DIGESTS = ROOT / "digests"
@@ -106,7 +113,7 @@ def posted_in_prose(st: dict) -> list[str]:
     return out
 
 
-def render(today, batch, st, picks, n_scoring, results, unread, capped, cost, k) -> str:
+def render(today, batch, st, picks, n_scoring, results, unread, cost, k) -> str:
     L = [f"# EEOC federal-sector decisions: {today}", ""]
     firsts = sorted(data.day(r["first_seen"]) for r in batch["files"])
     L.append(f"{len(batch['files'])} files posted since the last digest (first listed {firsts[0]}"
@@ -156,8 +163,6 @@ def render(today, batch, st, picks, n_scoring, results, unread, capped, cost, k)
         if row["url"] in unread:
             L += ["", f"Not read: {unread[row['url']]}."]
         L.append("")
-    if capped:
-        L += ["", f"**Not read this week:** {capped}"]
     if n_scoring > len(picks):
         L += ["", f"{n_scoring - len(picks)} more scored above zero and were not picked (the cap is {k})."]
     L += ["", "---", f"Model: {MODEL} (batch, effort {EFFORT}). Cost this run: ${cost:.2f}."]
@@ -180,7 +185,8 @@ def pick_row(row: dict, batch: dict, results: dict) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--k", type=int, default=read.CONFIG["decisions_read_per_week"], help="most decisions to read in full")
-    ap.add_argument("--cap", type=float, default=3.0, help="max estimated cost in USD")
+    ap.add_argument("--cap", type=float, default=DEFAULT_CAP_USD,
+                    help="spending limit in USD: an estimate or actual cost above it stops the run, nothing sent")
     ap.add_argument("--dry-run", action="store_true", help="count tokens and cost, submit nothing")
     ap.add_argument("--no-read", action="store_true", help="counts and picks only; no model, nothing marked digested")
     ap.add_argument("--no-mark", action="store_true", help="do not mark files digested (for test runs)")
@@ -218,7 +224,7 @@ def main() -> int:
             except Exception as e:  # listed in the digest, never silently dropped
                 unread[row["url"]] = str(e)
 
-    results, capped, cost = {}, None, 0.0
+    results, cost = {}, 0.0
     if texts and not args.no_read:
         client = read.make_client()
         reqs = {f"read-{i}": (row, read.build_request(row, texts[row["url"]], MODEL, EFFORT))
@@ -227,38 +233,40 @@ def main() -> int:
         pin, pout = read.PRICES[MODEL]
         est = (n_in * pin + len(reqs) * EST_OUTPUT_PER_REQUEST * pout) / 1e6 * 0.5
         print(f"{len(reqs)} requests, {n_in:,} input tokens; estimated batch cost ${est:.2f} (cap ${args.cap:.2f})")
-        if est > args.cap:
-            capped = (f"the estimated cost (${est:.2f}) exceeded this run's ${args.cap:.2f} cap, so nothing was "
-                      "sent to the model. The picks are listed without summaries.")
+        if est > args.cap:   # before the batch: nothing is spent, written, committed or sent
+            raise read.SpendLimitError(f"estimated batch cost ${est:.2f} is over this run's ${args.cap:.2f} spending "
+                                       "limit; nothing was sent to the model and no digest or email is written")
         if args.dry_run:
             return 0
-        if not capped:
-            b = client.messages.batches.create(requests=[
-                Request(custom_id=cid, params=MessageCreateParamsNonStreaming(**q)) for cid, (_, q) in reqs.items()])
-            print("batch", b.id, flush=True)
-            poll(client, b.id)
-            for res in client.messages.batches.results(b.id):
-                row = reqs[res.custom_id][0]
-                if res.result.type != "succeeded":
-                    unread[row["url"]] = f"model request {res.result.type}"
-                    continue
-                try:
-                    r = read.parse_message(res.result.message, MODEL)
-                except Exception as e:
-                    unread[row["url"]] = f"model output unusable: {e}"
-                    continue
-                cost += r["cost_usd"]   # the batch is paid for whatever happens next
-                try:
-                    r["verification"] = check(texts[row["url"]], [{"quote": p["quote"], "page": p["page"]}
-                                                                  for p in r["reading"]["points"]])
-                except Exception as e:
-                    unread[row["url"]] = f"quote check failed: {type(e).__name__}: {e}"
-                    continue
-                results[row["url"]] = r
+        b = client.messages.batches.create(requests=[
+            Request(custom_id=cid, params=MessageCreateParamsNonStreaming(**q)) for cid, (_, q) in reqs.items()])
+        print("batch", b.id, flush=True)
+        poll(client, b.id)
+        for res in client.messages.batches.results(b.id):
+            row = reqs[res.custom_id][0]
+            if res.result.type != "succeeded":
+                unread[row["url"]] = f"model request {res.result.type}"
+                continue
+            cost += read.batch_cost(res.result.message, MODEL)   # billed whatever happens next, usable or not
+            try:
+                r = read.parse_message(res.result.message, MODEL)
+            except Exception as e:
+                unread[row["url"]] = f"model output unusable: {e}"
+                continue
+            try:
+                r["verification"] = check(texts[row["url"]], [{"quote": p["quote"], "page": p["page"]}
+                                                              for p in r["reading"]["points"]])
+            except Exception as e:
+                unread[row["url"]] = f"quote check failed: {type(e).__name__}: {e}"
+                continue
+            results[row["url"]] = r
+        if cost > args.cap:   # the running tally: the batch is paid for, but nothing is written, committed or sent
+            raise read.SpendLimitError(f"this run's batch cost ${cost:.2f}, over its ${args.cap:.2f} spending limit "
+                                       f"(estimated ${est:.2f}); no digest or email is written")
     elif args.dry_run:
         return 0
 
-    md = render(today, batch, st, picks, n_scoring, results, unread, capped, cost, args.k)
+    md = render(today, batch, st, picks, n_scoring, results, unread, cost, args.k)
     out.write_text(md, encoding="utf-8")
     out.with_suffix(".json").write_text(json.dumps(
         {"results": results, "unread": unread, "cost_usd": round(cost, 4),

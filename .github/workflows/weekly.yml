@@ -1,7 +1,8 @@
 name: Weekly EEOC decisions digest
 
 # Mondays 7:00 AM Eastern: find the decisions posted since last week, count them,
-# read the top few with Claude Opus 5.5 (Message Batches, half price, capped at $3 per run),
+# read the top few with Claude Opus 5.5 (Message Batches, half price, spending limit $5 per run: an estimate or
+# actual cost over it fails the run before anything is committed or sent; evidence next to DEFAULT_CAP_USD in src/digest.py),
 # verify and audit every quote, commit the digest, and open an issue so it arrives by email.
 # Then build the "EEOC decisions" email of the Federal Data Stories newsletter (src/newsletter.py, via topic-mail).
 # A scheduled run SENDS it to the topic's subscribers only when the repository variable SEND_ENABLED is "true";
@@ -14,8 +15,8 @@ on:
   workflow_dispatch:
     inputs:
       cap:
-        description: "Max estimated cost in USD for this run"
-        default: "3"
+        description: "Spending limit in USD for this run (over it, the run fails and nothing is sent)"
+        default: "5"   # src/digest.py DEFAULT_CAP_USD has the evidence; the only reading run so far estimated $0.46
       mode:
         description: "Newsletter: dry-run builds the email only; draft saves a Buttondown draft; send emails subscribers"
         type: choice
@@ -64,7 +65,7 @@ jobs:
 
       - name: Count, pick, read, verify, write the digest
         if: ${{ !inputs.digest }}
-        run: python src/digest.py --cap "${{ github.event.inputs.cap || '3' }}"
+        run: python src/digest.py --cap "${{ github.event.inputs.cap || '5' }}"
 
       - name: Independent audit (second extraction of every quote; writes digests/proof/)
         id: audit

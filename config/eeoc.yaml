@@ -37,12 +37,16 @@ prompts:
 # ": " in front, takes the first option that fits newsletter.SUBJECT_MAX_CHARS and passes newsletter.subject_problems,
 # and otherwise uses the bullet's line cut at a word. <<MAX>>, <<AIM>> and <<PREFIX>> are filled in by the code. Haiku cannot
 # count characters, so it is asked for three options, longest to shortest, aiming at aim characters, well under the
-# limit (asked for the limit itself, most first and second options ran over on the Nov 2-8 edition). max_usd caps one
-# call's worst-case cost.
+# limit (asked for the limit itself, most first and second options ran over on the Nov 2-8 edition). max_usd is the
+# spending limit for the one call: a worst-case estimate over it (before the call) or an actual cost over it (after)
+# stops the email with an error, so the run fails and nothing is sent.
 subject:
   model: claude-haiku-5-5
   max_tokens: 400
   aim: 40
+  # Evidence (2026-12-01): no Actions run has made this call yet (every run since it was added had no new digest).
+  # Offline, worst_cost() on the prompt with an 800-character card is $0.00029 (2,691 characters, 400 output
+  # tokens at Haiku $0.10/$0.50 per million); 0.02 is ~69x that, so it is left as it was.
   max_usd: 0.02
   prompt: |-
     You write the email subject line for "EEOC decisions", a weekly email about federal-sector appeals decisions of the U.S. Equal Employment Opportunity Commission. The code puts "<<PREFIX>>" in front of what you write, so write ONLY the rest.

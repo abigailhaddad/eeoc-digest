@@ -78,7 +78,7 @@ def _render(r, row_):
              "listing_by_url": {row_["url"]: {"posted_folder_date": "2026-11-04"}}}
     st = stats.summarize([row_], [row_], batch["listing_by_url"])
     res = {row_["url"]: {"reading": r, "verification": [{"status": "ok"}, {"status": "not_found"}]}}
-    return digest.render("2026-11-08", batch, st, [row_], 1, res, {}, None, 0.28, 8)
+    return digest.render("2026-11-08", batch, st, [row_], 1, res, {}, 0.28, 8)
 
 
 READING = {"headline": "H", "what_happened": "W", "commission_decision": "remanded", "discrimination": "not_found",
@@ -199,3 +199,56 @@ def test_verify_accepts_a_quote_cited_on_either_page_it_appears_on():
     assert verify.check(doc, [{"quote": q, "page": 2}])[0]["status"] == "ok"
     assert verify.check(doc, [{"quote": q, "page": 1}])[0]["status"] == "ok"
     assert verify.check(doc, [{"quote": q, "page": 3}])[0]["status"] == "wrong_page"
+
+
+# ---- spending limit (2026-12-01: hitting it fails the run; nothing is written, committed or sent) --------------
+
+class _FakeClient:
+    """count_tokens returns n_in per request; the batch returns one succeeded but unusable response per request,
+    each billed out_tokens of output (so the running tally counts responses that could not be used)."""
+
+    def __init__(self, n_in, out_tokens=0):
+        from types import SimpleNamespace as NS
+        self.created, self.n_in = [], n_in
+        msg = NS(stop_reason="end_turn", content=[], usage=NS(input_tokens=n_in, output_tokens=out_tokens))
+        self.messages = NS(count_tokens=lambda **kw: NS(input_tokens=n_in),
+                           batches=NS(create=self._create,
+                                      results=lambda bid: [NS(custom_id=f"read-{i}", result=NS(type="succeeded", message=msg))
+                                                           for i in range(len(self.created[-1]))]))
+
+    def _create(self, requests):
+        from types import SimpleNamespace as NS
+        self.created.append(requests)
+        return NS(id="batch-1")
+
+
+def _cap_run(monkeypatch, tmp_path, client, cap):
+    from datetime import date
+    import read
+    decisions = [{**row("a", found=True), "url": "https://x/a.pdf", "first_seen": "2026-11-05"}]
+    monkeypatch.setattr(read, "make_client", lambda: client)
+    monkeypatch.setattr(digest, "decision_text", lambda url: "[[Page 1]]\nThe decision text.")
+    monkeypatch.setattr(digest, "poll", lambda c, bid: None)
+    with __import__("pytest").raises(read.SpendLimitError):
+        _run_main(monkeypatch, tmp_path, _listing("a"), decisions, ["--cap", str(cap)])
+    out = tmp_path / "digests" / f"{date.today().isoformat()}.md"
+    assert not out.exists() and not out.with_suffix(".json").exists()   # the newsletter step has nothing to send
+    assert not (tmp_path / "state" / "digested.json").exists()             # the decisions are read next week
+
+
+def test_an_estimate_over_the_spending_limit_fails_before_the_batch_and_writes_nothing(monkeypatch, tmp_path):
+    client = _FakeClient(n_in=2_000_000)        # $4/M at half price: $4.00 + $0.04 output estimate, over $1
+    _cap_run(monkeypatch, tmp_path, client, cap=1)
+    assert client.created == []                 # nothing was sent to the model
+
+
+def test_an_actual_cost_over_the_spending_limit_fails_after_the_batch_and_writes_nothing(monkeypatch, tmp_path):
+    client = _FakeClient(n_in=1000, out_tokens=200_000)   # estimate ~$0.04 passes $1; the batch bills $2.00
+    _cap_run(monkeypatch, tmp_path, client, cap=1)
+    assert len(client.created) == 1
+
+
+def test_the_default_spending_limit_is_the_workflows():
+    wf = (Path(__file__).resolve().parent.parent / ".github" / "workflows" / "weekly.yml").read_text()
+    assert digest.DEFAULT_CAP_USD == 5.0
+    assert "default: \"5\"" in wf and "inputs.cap || '5'" in wf

@@ -352,17 +352,53 @@ def test_subject_falls_back_to_the_line_cut_at_a_word_when_no_option_passes():
     assert e["problems"] == []
 
 
-def test_subject_model_failure_or_cap_never_stops_the_email(monkeypatch):
+def test_subject_model_failure_falls_back_but_the_spending_limit_stops_the_email(monkeypatch):
+    import pytest
+    from read import SpendLimitError
     d, a = week()
 
     def boom(model, prompt, max_tokens):
         raise RuntimeError("overloaded")
     e = N.build(d, a, lambda url: TEXT, boom)
     assert e["subject"].startswith("EEOC decisions: A cook") and "overloaded" in e["subject_log"]["error"]
-    monkeypatch.setitem(N.SUBJECT_STAGE, "max_usd", 0.0)
+    fn = fake_call(["Cook's claim, decision modified"], cost=0.5)   # the running tally: actual cost over $0.02
+    with pytest.raises(SpendLimitError):
+        N.build(d, a, lambda url: TEXT, fn)
+    assert len(fn.calls) == 1
+    monkeypatch.setitem(N.SUBJECT_STAGE, "max_usd", 0.0)            # the worst-case estimate, before the call
     fn = fake_call(["Cook's claim, decision modified"])
-    e = N.build(d, a, lambda url: TEXT, fn)
-    assert not fn.calls and "cap" in e["subject_log"]["error"] and e["subject"].startswith("EEOC decisions: A cook")
+    with pytest.raises(SpendLimitError):
+        N.build(d, a, lambda url: TEXT, fn)
+    assert not fn.calls
+
+
+def test_hitting_the_spending_limit_sends_nothing(monkeypatch, tmp_path):
+    """main --mode send: the subject call's limit is hit, so topic_mail.send is never called and no post is written."""
+    import json
+    import pytest
+    import read
+    import text
+    from read import SpendLimitError
+    d, a = week()
+    dj = tmp_path / "2026-11-08.json"
+    dj.write_text(json.dumps(d))
+    (tmp_path / "proof").mkdir()
+    (tmp_path / "proof" / "2026-11-08.json").write_text(json.dumps(a))
+    sent, posted = [], []
+    monkeypatch.setattr(N.topic_mail, "send", lambda *x, **k: sent.append(x) or {"action": "sent"})
+    monkeypatch.setattr(N.posts, "write_post", lambda *x, **k: posted.append(x))
+    monkeypatch.setattr(text, "decision_text", lambda url: TEXT)
+    monkeypatch.setattr(read, "load_env", lambda: None)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-not-used")
+    monkeypatch.setattr(N, "anthropic_call", fake_call(["Cook's claim, decision modified"]))
+    N.main([str(dj), "--mode", "send", "--out", str(tmp_path / "out")])   # under the limit: it sends
+    assert len(sent) == 1
+    sent.clear()
+    n_posts = len(posted)
+    monkeypatch.setitem(N.SUBJECT_STAGE, "max_usd", 0.0)
+    with pytest.raises(SpendLimitError):
+        N.main([str(dj), "--mode", "send", "--out", str(tmp_path / "out2")])
+    assert sent == [] and len(posted) == n_posts and not (tmp_path / "out2").exists()
 
 
 def test_cut_at_word_has_no_ellipsis_dangling_word_or_trailing_comma():

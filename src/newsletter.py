@@ -274,19 +274,26 @@ def anthropic_call(model: str, prompt: str, max_tokens: int) -> tuple[dict, floa
 
 def subject_options(card: str, call_fn) -> tuple[list[str], float]:
     """One cheap call (the subject: stage) for the top decision: up to three subjects, longest first, and its cost.
-    Refuses (raises) when the worst-case cost is over the stage's max_usd. choose_subject decides which is used."""
+    Raises SpendLimitError when the worst-case cost is over the stage's max_usd (before the call) or the call's actual
+    cost is (after it); either stops the email (top_subject never catches it). choose_subject decides which is used."""
+    from read import SpendLimitError
     prompt = subject_prompt(card)
     if worst_cost(prompt) > SUBJECT_STAGE["max_usd"]:
-        raise RuntimeError(f"worst-case cost {worst_cost(prompt):.4f} over the cap {SUBJECT_STAGE['max_usd']}")
+        raise SpendLimitError(f"subject call's worst-case cost ${worst_cost(prompt):.4f} is over its "
+                              f"${SUBJECT_STAGE['max_usd']} spending limit; the email is not sent")
     raw, cost = call_fn(SUBJECT_STAGE["model"], prompt, SUBJECT_STAGE["max_tokens"])
+    if cost > SUBJECT_STAGE["max_usd"]:
+        raise SpendLimitError(f"subject call cost ${cost:.4f}, over its ${SUBJECT_STAGE['max_usd']} spending limit; "
+                              "the email is not sent")
     return [" ".join(str(o or "").split()) for o in (raw or {}).get("options") or []], cost
 
 
 def top_subject(row: dict, line: str, out: str, decision: str | None, names: list[str], places: set[str],
                 call_fn=None) -> tuple[str | None, dict]:
     """(the part after the prefix for the top decision, or None; the log). The model's first option that passes,
-    else the bullet's checked line cut at a word, else None (the line was held back). Any model failure (cap,
-    error, bad output) falls back; it never stops the email."""
+    else the bullet's checked line cut at a word, else None (the line was held back). A model error or bad output falls
+    back; hitting the spending limit (SpendLimitError) is re-raised and stops the email."""
+    from read import SpendLimitError
     card = subject_card(row, line, out)
     log: dict = {"card": card}
     if call_fn is None:
@@ -298,6 +305,8 @@ def top_subject(row: dict, line: str, out: str, decision: str | None, names: lis
             log.update(options=options, chosen=written, turned_down=turned_down, cost_usd=round(cost, 6))
             if written:
                 return written, log
+        except SpendLimitError:
+            raise
         except Exception as exc:
             log["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
             if hasattr(exc, "cost_usd"):   # a failed call is still billed

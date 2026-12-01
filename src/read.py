@@ -20,6 +20,14 @@ ROOT = Path(__file__).resolve().parent.parent
 CONFIG = yaml.safe_load((ROOT / "config" / "eeoc.yaml").read_text(encoding="utf-8"))   # model, prompts, settings
 
 # $ per million tokens, from the Claude API pricing table (cached 2026-10-06). Batch is 50%.
+
+
+class SpendLimitError(RuntimeError):
+    """A run's spending limit was hit (an up-front estimate over the cap, or the running cost over it). Never caught:
+    the run stops before anything is written, committed or sent, so the workflow fails and its failure alert fires
+    (decision 2026-12-01: no partial email with a note)."""
+
+
 PRICES = {"claude-opus-5-5": (4.00, 20.00), "claude-sonnet-5-5": (2.00, 10.00), "claude-haiku-5-5": (0.10, 0.50)}
 
 DECISIONS = ["affirmed_agency", "reversed_agency", "modified", "remanded", "dismissed",
@@ -106,8 +114,14 @@ def parse_message(msg, model: str) -> dict:
         raise RuntimeError("hit max_tokens; output truncated")
     text = "".join(b.text for b in msg.content if b.type == "text")
     parsed = Reading.model_validate(json.loads(text))
-    pin, pout = PRICES[model]
     u = msg.usage
     return {"reading": parsed.model_dump(), "model": model,
             "usage": {"input_tokens": u.input_tokens, "output_tokens": u.output_tokens},
-            "cost_usd": round((u.input_tokens * pin + u.output_tokens * pout) / 1e6 * 0.5, 4)}
+            "cost_usd": round(batch_cost(msg, model), 4)}
+
+
+def batch_cost(msg, model: str) -> float:
+    """What one batch response is billed (half price), whether or not its output is usable."""
+    pin, pout = PRICES[model]
+    u = msg.usage
+    return (u.input_tokens * pin + u.output_tokens * pout) / 1e6 * 0.5
