@@ -591,12 +591,51 @@ def test_a_batch_request_that_errored_in_the_digest_holds_the_send(monkeypatch, 
     assert N.main([str(dj), "--mode", "send", "--out", str(tmp_path / "out2")]) == 0 and len(rec["sent"]) == 1
 
 
-def test_a_digest_written_before_the_llm_field_holds_on_any_unread_decision():
-    assert N.digest_failures({"unread": {URL: "model request errored"}}) == [(f"digest: {URL}", "model request errored")]
-    assert N.digest_failures({"unread": {URL: "model request errored"}, "llm": {"failures": []}}) == []
+def _record(d):
+    from topic_mail import LLMCheck
+    llm = LLMCheck(env=None)
+    N.record_digest(llm, d)
+    return llm
 
 
-def test_a_decision_text_that_could_not_be_fetched_holds_but_a_scan_does_not():
+def test_a_digest_written_before_the_llm_field_logs_unread_decisions_as_item_failures():
+    d, a = week()
+    d["unread"] = {URL: "model request errored"}
+    llm = _record(d)
+    assert llm.item_failures == [f"digest: {URL}: model request errored"]
+    assert llm.n_items == len(d["pick_rows"])
+    d["llm"] = {"failures": []}
+    assert _record(d).item_failures == []
+
+
+def test_one_failed_pick_in_the_digest_does_not_hold_the_send(monkeypatch, tmp_path):
+    d, a = week()
+    d["pick_rows"] = d["pick_rows"] * 3   # three picks, one failed: under the share
+    d["llm"] = {"failures": [], "item_failures": [f"text of {URL}: TimeoutError: timed out"]}
+    llm = _record(d)
+    assert llm.problems == [] and len(llm.notes) == 1
+    dj, rec = _main_env(monkeypatch, tmp_path, d, a)
+    assert N.main([str(dj), "--mode", "send", "--out", str(tmp_path / "out")]) == 0
+    assert len(rec["sent"]) == 1 and rec["drafts"] == []
+
+
+def test_more_than_half_of_the_picks_failing_in_the_digest_holds_the_send(monkeypatch, tmp_path):
+    from topic_mail import HELD_EXIT
+    d, a = week()
+    n = len(d["pick_rows"])
+    d["llm"] = {"failures": [], "item_failures": [f"read {r['url']}: refused" for r in d["pick_rows"]]}
+    dj, rec = _main_env(monkeypatch, tmp_path, d, a)
+    assert N.main([str(dj), "--mode", "send", "--out", str(tmp_path / "out")]) == HELD_EXIT and n >= 1
+    assert rec["sent"] == [] and len(rec["drafts"]) == 1
+
+
+def test_a_source_down_or_a_cap_recorded_by_the_digest_holds():
+    d, a = week()
+    assert _record({**d, "llm": {"sources_down": ["mirror: down"]}}).problems
+    assert _record({**d, "llm": {"capped_items": ["read x: cap"]}}).problems
+
+
+def test_a_decision_text_that_could_not_be_fetched_is_an_item_failure_and_a_scan_is_not():
     from topic_mail import LLMCheck
     d, a = week()
 
@@ -606,11 +645,12 @@ def test_a_decision_text_that_could_not_be_fetched_holds_but_a_scan_does_not():
     def scan(url):
         raise ValueError("only 12 words of text (a scan with no text layer?)")
     llm = LLMCheck(env=None)
+    llm.items(len(d["pick_rows"]))
     N.build(d, a, down, fake_call(["Cook's claim, decision modified"]), llm)
-    assert len(llm.failures) == 1 and "TimeoutError" in llm.failures[0]
+    assert llm.failures == [] and len(llm.item_failures) == len(d["pick_rows"]) and "TimeoutError" in llm.item_failures[0]
     llm = LLMCheck(env=None)
     N.build(d, a, scan, fake_call(["Cook's claim, decision modified"]), llm)
-    assert llm.failures == []
+    assert llm.failures == [] and llm.item_failures == []
 
 
 def test_a_missing_key_holds_the_send(monkeypatch, tmp_path):

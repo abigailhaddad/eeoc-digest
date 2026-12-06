@@ -8,15 +8,21 @@
   5. One Message Batch (50% price): one read per pick.
   6. Verify every quote against its document and page; compare the model's reading of
      "was discrimination found" with the extracted field.
-  7. Write digests/<date>.md and .json; mark the files digested, unless a model call or a pick's fetch failed.
+  7. Write digests/<date>.md and .json; mark the files digested, unless the send is held (see Failures).
 
-Failures (2026-12-06, owner's rule: any failed model call holds the send): a batch result that is errored, expired or
-canceled, a response that can't be used (refusal, truncation, invalid JSON), a quote check that crashes, and a pick
-whose text couldn't be fetched are each recorded in one topic_mail.LLMCheck. The digest still lists them as not read,
-and its JSON carries the check's summary ("llm"), which newsletter.py reads: with any failure the email is held
-(draft saved, run failed) instead of sent with code-only lines. A run with a failure doesn't mark its files digested,
-so a rerun or next week's run reads them again. A pick that is a scan with no text layer, or a file type that isn't
-read, is not a failure: text.decision_text rejects it the same way every time.
+Failures (owner's rule, revised 2026-12-05), recorded in one topic_mail.LLMCheck:
+- A model call that failed (a batch result that is errored, expired or canceled; a missing ANTHROPIC_API_KEY) holds
+  the send: llm.failed.
+- One pick that broke on its own is an item failure and holds nothing by itself: a pick whose text couldn't be fetched
+  (llm.item_failed), a response the model gave no usable answer for (refusal, truncation, invalid JSON: llm.refused),
+  a quote check that crashed on it (llm.item_failed). It is listed in the digest as not read, goes out as a code-only
+  line, and is logged in the JSON ("llm": item_failures, notes). The items are the picks the run tried to read
+  (llm.items(len(picks))); more than half failing holds the send.
+The digest JSON carries the check's summary ("llm"), which newsletter.py reads. A held run (a failed call, or more than half the picks failing) doesn't mark
+its files digested, so a rerun or next week's run reads them again; a run with only item failures under the share
+does mark them (the email said which were not read). A pick that is a scan with no text layer, or a file type that
+isn't read, is not a failure: text.decision_text rejects it the same way every time. Failing to load the listing or
+decisions at all (data.load_remote) raises and ends the run before any digest or email.
 
 The GitHub issue (email) is created by the workflow from the digest file.
 Usage: python src/digest.py [--k 8] [--cap 5] [--dry-run] [--no-read]
@@ -225,7 +231,8 @@ def main() -> int:
     picks, n_scoring = picker.pick(batch["decisions"], args.k)
     print(f"{len(batch['files'])} new files, {st['n']} extracted; {n_scoring} score above zero, reading {len(picks)}")
 
-    llm = LLMCheck()   # every failure below holds the newsletter's send (newsletter.py reads the summary)
+    llm = LLMCheck()   # newsletter.py reads the summary: a failed call holds the send; one failed pick doesn't
+    llm.items(len(picks))   # the denominator for "more than half of the picks failed"
     texts, unread = {}, {}
     if not args.no_read:
         for row in picks:
@@ -233,9 +240,9 @@ def main() -> int:
                 texts[row["url"]] = decision_text(row["url"])
             except ValueError as e:  # a scan or a file type that isn't read: the same every run, not a failure
                 unread[row["url"]] = str(e)
-            except Exception as e:  # a fetch that failed: listed in the digest and holds the send
+            except Exception as e:  # a fetch that failed for this one pick: listed in the digest, not a hold
                 unread[row["url"]] = str(e)
-                llm.failed(f"text of {row['url']}", e)
+                llm.item_failed(f"text of {row['url']}", e)
 
     results, cost = {}, 0.0
     if texts and not args.no_read:
@@ -257,7 +264,7 @@ def main() -> int:
         poll(client, b.id)
         for res in client.messages.batches.results(b.id):
             row = reqs[res.custom_id][0]
-            if res.result.type != "succeeded":   # errored, expired or canceled: a failed call
+            if res.result.type != "succeeded":   # errored, expired or canceled: a failed API call, holds the send
                 unread[row["url"]] = f"model request {res.result.type}"
                 err = getattr(getattr(res.result, "error", None), "error", None)
                 llm.failed(f"read {row['url']}", f"batch result {res.result.type}"
@@ -267,15 +274,15 @@ def main() -> int:
             try:
                 r = read.parse_message(res.result.message, MODEL)
             except Exception as e:
-                unread[row["url"]] = f"model output unusable: {e}"
-                llm.failed(f"read {row['url']}", e)
+                unread[row["url"]] = f"model output unusable: {e}"   # a refusal, truncation or invalid JSON
+                llm.refused(f"read {row['url']}", f"{type(e).__name__}: {e}")
                 continue
             try:
                 r["verification"] = check(texts[row["url"]], [{"quote": p["quote"], "page": p["page"]}
                                                               for p in r["reading"]["points"]])
-            except Exception as e:   # the check crashed (not a quote it rejected): the reading is lost
+            except Exception as e:   # the check crashed (not a quote it rejected): this pick's reading is lost
                 unread[row["url"]] = f"quote check failed: {type(e).__name__}: {e}"
-                llm.failed(f"quote check {row['url']}", e)
+                llm.item_failed(f"quote check {row['url']}", e)
                 continue
             llm.ok()
             results[row["url"]] = r
@@ -296,15 +303,21 @@ def main() -> int:
          "first_seen_max": max(data.day(r["first_seen"]) for r in batch["files"]),
          "n_files": len(batch["files"]), "n_unextracted": len(batch["unextracted"]),
          "n_scoring": n_scoring,
-         "llm": llm.summary()}, indent=1, ensure_ascii=False, default=str))
-    if llm.failures:   # the email is held; the files stay unread so a rerun or next week's run reads them again
+         "llm": {**llm.summary(), "notes": llm.notes, "problems": llm.problems}}, indent=1, ensure_ascii=False, default=str))
+    if llm.notes:
+        print(f"{len(llm.notes)} pick(s) not read, under the share that holds a send: " + " | ".join(llm.notes),
+              file=sys.stderr)
+    # a failed call, a cap or past half the picks failing holds the email; the files stay unread so a rerun or next
+    # week's run reads them again (a missing key alone doesn't stop the marking: no pick was sent to the model)
+    held = bool(llm.failures or llm.capped_items or llm.sources_down or llm.items_over_share)
+    if held:
         print("not marking files digested: " + "; ".join(llm.problems), file=sys.stderr)
     elif not (args.no_read or args.no_mark):   # tests and dry runs never mark files digested
         # only files with extracted fields: the rest are counted once the extraction job reaches them
         state["digested_urls"] = sorted(set(state["digested_urls"]) | {r["url"] for r in batch["decisions"]})
         state["last_digest"] = today
         data.save_state(state, args.state)
-    print(f"wrote {out.name}; cost ${cost:.2f}; unread: {len(unread)}; failed calls or fetches: {len(llm.failures)}")
+    print(f"wrote {out.name}; cost ${cost:.2f}; unread: {len(unread)}; failed calls: {len(llm.failures)}; failed picks: {len(llm.item_failures)}")
     return 0
 
 

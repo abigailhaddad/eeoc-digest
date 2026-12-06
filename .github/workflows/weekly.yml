@@ -85,7 +85,7 @@ jobs:
       - name: Newsletter email (Federal Data Stories, topic "EEOC decisions")
         id: newsletter
         continue-on-error: true   # the digest and state are still committed; the run is marked failed below (also on a held send, exit 3)
-        uses: abigailhaddad/topic-mail/.github/actions/send-mode@afb669023da7264360579969c7f1ed7086425790
+        uses: abigailhaddad/topic-mail/.github/actions/send-mode@d4556fd10caed3981a26777a7c57f3b7b53f206c
         env:
           DIGEST: ${{ inputs.digest }}
         with:
@@ -163,7 +163,7 @@ jobs:
   notify:
     needs: weekly
     if: always()
-    uses: abigailhaddad/topic-mail/.github/workflows/notify.yml@afb669023da7264360579969c7f1ed7086425790
+    uses: abigailhaddad/topic-mail/.github/workflows/notify.yml@d4556fd10caed3981a26777a7c57f3b7b53f206c
     permissions:
       issues: write
     with:

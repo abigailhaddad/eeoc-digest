@@ -313,19 +313,32 @@ def test_an_errored_expired_or_canceled_batch_result_is_a_failure_and_marks_noth
         assert state is None   # nothing marked digested: a rerun or next week's run reads them again
 
 
-def test_unusable_output_is_a_failure(monkeypatch, tmp_path):
+def test_unusable_output_for_the_only_pick_is_a_refusal_over_the_share_and_holds(monkeypatch, tmp_path):
+    # one of one pick: 100% of the items, so the send is held (and nothing is marked)
     d, state = _read_run(monkeypatch, tmp_path, _BatchClient("truncated"), lambda url: DOC, names=("a",))
-    assert d["llm"]["failed"] == 1 and "max_tokens" in d["llm"]["failures"][0] and state is None
+    assert d["llm"]["failed"] == 0 and d["llm"]["items"] == 1 and "max_tokens" in d["llm"]["item_failures"][0]
+    assert d["llm"]["problems"] and state is None
 
 
-def test_a_failed_fetch_is_a_failure_but_a_scan_is_not(monkeypatch, tmp_path):
+def test_one_unusable_answer_among_several_picks_is_logged_not_held(monkeypatch, tmp_path):
+    d, state = _read_run(monkeypatch, tmp_path, _BatchClient("succeeded", "succeeded", "truncated"), lambda url: DOC,
+                         names=("a", "b", "c"))
+    assert d["llm"]["problems"] == [] and d["llm"]["items"] == 3
+    assert len(d["llm"]["notes"]) == 1 and "https://x/c.pdf" in d["llm"]["notes"][0]
+    assert d["unread"]["https://x/c.pdf"].startswith("model output unusable")
+    assert state is not None   # the email goes out listing it as not read, so the files are marked
+
+
+def test_a_failed_fetch_is_an_item_failure_and_a_scan_is_not_a_failure(monkeypatch, tmp_path):
     def text_of(url):
-        if url.endswith("b.pdf"):
+        if url.endswith("c.pdf"):
             raise TimeoutError("timed out")
         return DOC
     (tmp_path / "net").mkdir()
-    d, state = _read_run(monkeypatch, tmp_path / "net", _BatchClient("succeeded"), text_of)
-    assert d["llm"]["failed"] == 1 and "TimeoutError" in d["llm"]["failures"][0] and state is None
+    d, state = _read_run(monkeypatch, tmp_path / "net", _BatchClient("succeeded", "succeeded"), text_of,
+                         names=("a", "b", "c"))
+    assert d["llm"]["failed"] == 0 and "TimeoutError" in d["llm"]["item_failures"][0] and d["llm"]["problems"] == []
+    assert state is not None
 
     def scan(url):
         if url.endswith("b.pdf"):
@@ -333,4 +346,21 @@ def test_a_failed_fetch_is_a_failure_but_a_scan_is_not(monkeypatch, tmp_path):
         return DOC
     (tmp_path / "scan").mkdir()
     d, state = _read_run(monkeypatch, tmp_path / "scan", _BatchClient("succeeded"), scan)
-    assert d["llm"]["failed"] == 0 and "scan" in d["unread"]["https://x/b.pdf"] and state is not None
+    assert d["llm"]["item_failures"] == [] and "scan" in d["unread"]["https://x/b.pdf"] and state is not None
+
+
+def test_more_than_half_of_the_picks_failing_holds_and_marks_nothing(monkeypatch, tmp_path):
+    def text_of(url):
+        if not url.endswith("a.pdf"):
+            raise TimeoutError("timed out")
+        return DOC
+    d, state = _read_run(monkeypatch, tmp_path, _BatchClient("succeeded"), text_of, names=("a", "b", "c"))
+    assert len(d["llm"]["item_failures"]) == 2 and d["llm"]["problems"] and d["llm"]["notes"] == [] and state is None
+
+
+def test_a_failed_quote_check_is_an_item_failure(monkeypatch, tmp_path):
+    def crash(*a, **k):
+        raise RuntimeError("check bug")
+    monkeypatch.setattr(digest, "check", crash)
+    d, _ = _read_run(monkeypatch, tmp_path, _BatchClient("succeeded", "succeeded"), lambda url: DOC, names=("a", "b", "c")[:2])
+    assert len(d["llm"]["item_failures"]) == 2 and d["llm"]["problems"]   # both picks: over the share

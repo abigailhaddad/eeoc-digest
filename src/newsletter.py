@@ -35,11 +35,13 @@ The line on what the case was about (since 2026-11-29, before the outcome; the v
   SUBJECT_MAX_CHARS; no he/she, hype or reader advice; no double quotation marks;
   the footer is the last line and the only mention of Claude.
 
-Model calls that fail (2026-12-06, owner's rule): the subject call failing, a decision text that couldn't be fetched
-for the checks, every failure digest.py recorded (its JSON's "llm"), and a missing ANTHROPIC_API_KEY each go in one
-topic_mail.LLMCheck. With --mode send and any of them, topic-mail saves a draft instead of sending and this exits
-HELD_EXIT (3), which fails the run. Drafts and dry runs still build the email with the fallbacks above. A line or
-subject the checks above turn down is not a failure.
+Model calls that fail (owner's rule, revised 2026-12-05): the subject call failing, a failed model call digest.py
+recorded (its JSON's "llm"), and a missing ANTHROPIC_API_KEY each go in one topic_mail.LLMCheck and hold a send: with
+--mode send topic-mail saves a draft instead of sending and this exits HELD_EXIT (3), which fails the run. One pick
+that broke on its own (its text couldn't be fetched, the model gave no usable answer, its quote check crashed) holds
+nothing: it goes out as the plain code-only line, and is logged ("llm" in the log JSON). More than half of the picks
+(d["pick_rows"]) failing that way holds the send. Drafts and dry runs still build the email with the fallbacks above.
+A line or subject the checks above turn down is not a failure.
 
 --mode dry-run (default) writes out/<week>_eeoc.md only. draft saves a Buttondown draft; send sends to
 the topic's subscribers (topic-mail). --example labels the draft "[Example]" with its own edition id so
@@ -299,7 +301,7 @@ def top_subject(row: dict, line: str, out: str, decision: str | None, names: lis
                 call_fn=None, llm=None) -> tuple[str | None, dict]:
     """(the part after the prefix for the top decision, or None; the log). The model's first option that passes,
     else the bullet's checked line cut at a word, else None (the line was held back). A model error falls back and is
-    recorded in llm (it holds a send); options the checks turn down fall back and are not a failure. Hitting the
+    recorded in llm (it holds a send: an API failure); options the checks turn down fall back and are not a failure. Hitting the
     spending limit (SpendLimitError) is re-raised and stops the email."""
     from read import SpendLimitError
     card = subject_card(row, line, out)
@@ -613,7 +615,8 @@ def build(d: dict, audit: dict | None, text_of, call_fn=None, llm=None) -> dict:
     """{"subject", "body", "week", "log", "subject_log", "problems"}. text_of(url) returns the decision's text (or
     raises). call_fn(model, prompt, max_tokens) -> (dict, cost) writes the subject's options (anthropic_call); None
     means no model call, so the subject is the top decision's checked line cut at a word. llm (topic_mail.LLMCheck)
-    records a failed subject call and a decision text that couldn't be fetched; either holds a send."""
+    records a failed subject call (holds a send) and a decision text that couldn't be fetched (one item failure,
+    which holds only when more than half of the picks fail; llm.items is set by the caller)."""
     week = edition_week(d)
     per_url = (audit or {}).get("per_url", {})
     lines, logs, top = [lead(d, week), ""], [], None
@@ -624,7 +627,8 @@ def build(d: dict, audit: dict | None, text_of, call_fn=None, llm=None) -> dict:
             text = None
             logs.append({"url": row["url"], "text_error": f"{type(e).__name__}: {e}"})
             if llm is not None and not isinstance(e, ValueError):   # ValueError: a scan, the same every run
-                llm.failed(f"text of {row['url']}", e)
+                if not any(row["url"] in f for f in llm.item_failures):   # digest.py may have recorded this pick
+                    llm.item_failed(f"text of {row['url']}", e)
         b, log = bullet(row, d["results"].get(row["url"]), per_url.get(row["url"]), text)
         lines += b
         logs.append(log)
@@ -662,12 +666,24 @@ def build(d: dict, audit: dict | None, text_of, call_fn=None, llm=None) -> dict:
             "problems": probs, "claude_used": claude_used}
 
 
-def digest_failures(d: dict) -> list[tuple[str, str]]:
-    """(what, why) for each failed call or fetch digest.py recorded in its JSON ("llm"). A digest written before that
-    field existed: each decision it couldn't read, since its reasons don't tell a failure from a scan."""
-    if "llm" in d:
-        return [("digest", f) for f in d["llm"].get("failures") or []]
-    return [(f"digest: {url}", why) for url, why in (d.get("unread") or {}).items()]
+def record_digest(llm, d: dict) -> None:
+    """Put what digest.py recorded in its JSON ("llm") into llm: failed calls, caps and down sources hold; failed
+    picks are item failures against this email's picks. A digest written before that field existed: each decision it
+    couldn't read is an item failure, since its reasons don't tell a failure from a scan."""
+    rec = d.get("llm")
+    llm.items(len(d.get("pick_rows") or []))   # the picks this email is built from (digest.py's denominator too)
+    if rec is None:
+        for url, why in (d.get("unread") or {}).items():
+            llm.item_failed(f"digest: {url}", why)
+        return
+    for f in rec.get("failures") or []:
+        llm.failed("digest", f)
+    for f in rec.get("capped_items") or []:
+        llm.capped("digest", f)
+    for f in rec.get("sources_down") or []:
+        llm.source_down("digest", f)
+    for f in rec.get("item_failures") or []:
+        llm.item_failed("digest", f)
 
 
 def main(argv=None) -> int:
@@ -688,7 +704,7 @@ def main(argv=None) -> int:
     from read import load_env
     from text import decision_text
     load_env()
-    llm = topic_mail.LLMCheck()   # a missing ANTHROPIC_API_KEY, a failed call or fetch: any of them holds a send
+    llm = topic_mail.LLMCheck()   # a missing key or a failed call holds a send; one failed pick doesn't
     if not a.digest_json.exists():
         if a.mode == "send" and llm.problems:   # a quiet week is still a failed run when the key is missing
             print("NOT SENDING (nothing to send, but): " + " | ".join(llm.problems), file=sys.stderr)
@@ -696,8 +712,7 @@ def main(argv=None) -> int:
         print(f"no digest JSON at {a.digest_json} (nothing new this week): nothing to send")
         return 0
     d = json.loads(a.digest_json.read_text())
-    for what, why in digest_failures(d):
-        llm.failed(what, why)
+    record_digest(llm, d)
     proof = a.proof or a.digest_json.parent / "proof" / (a.digest_json.stem + ".json")
     audit = json.loads(proof.read_text()) if proof.exists() else None
     if audit is None:
@@ -708,7 +723,7 @@ def main(argv=None) -> int:
     stem = a.out / f"{e['week']}_{SLUG}"
     stem.with_suffix(".md").write_text(e["subject"] + "\n\n" + e["body"], encoding="utf-8")
     stem.with_suffix(".log.json").write_text(json.dumps({**{k: e[k] for k in ("week", "subject", "subject_log", "log", "problems")},
-                                                         "llm": llm.summary()}, indent=1))
+                                                         "llm": {**llm.summary(), "notes": llm.notes}}, indent=1))
     for lg in e["log"]:
         if lg.get("held_back") or lg.get("text_error"):
             print(json.dumps(lg), file=sys.stderr)
