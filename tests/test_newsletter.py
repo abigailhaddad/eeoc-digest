@@ -387,6 +387,8 @@ def test_hitting_the_spending_limit_sends_nothing(monkeypatch, tmp_path):
     (tmp_path / "proof").mkdir()
     (tmp_path / "proof" / "2026-11-08.json").write_text(json.dumps(a))
     sent, posted = [], []
+    import topic_mail.core as core
+    monkeypatch.setattr(core, "find_edition", lambda topic, edition, api_key=None: [])
     monkeypatch.setattr(N.topic_mail, "send", lambda *x, **k: sent.append(x) or {"action": "sent"})
     monkeypatch.setattr(N.posts, "write_post", lambda *x, **k: posted.append(x))
     monkeypatch.setattr(text, "decision_text", lambda url: TEXT)
@@ -512,3 +514,190 @@ def test_fallback_every_outcome_has_a_form_and_none_says_more():
     top, _ = N.top_subject({"agency": None}, "A clerk alleged reprisal.", N.T["dispositions"]["remanded"], None, [],
                            set(), None)
     assert top == "The Commission remanded the case"
+
+
+# ---- a failed model call holds the send (2026-12-06, owner's rule; topic_mail.LLMCheck) --------------------------
+
+def _main_env(monkeypatch, tmp_path, d=None, a=None, key="test-not-used", call=None):
+    """main() with no network: the decision text, the key, the subject call and Buttondown are all faked. The real
+    topic_mail.send runs its held-send check; only its draft save (the inner send(mode="draft")) is replaced."""
+    import json
+    import read
+    import text
+    import topic_mail.core as core
+    if d is None:
+        d, a = week()
+    dj = tmp_path / "2026-11-08.json"
+    dj.write_text(json.dumps(d))
+    (tmp_path / "proof").mkdir(exist_ok=True)
+    (tmp_path / "proof" / "2026-11-08.json").write_text(json.dumps(a))
+    rec = {"drafts": [], "sent": [], "posts": []}
+    real_send = core.send
+
+    def fake_send(topic, subject, body, edition, *, mode="draft", llm=None, **kw):
+        if mode == "send" and llm is not None and llm.problems:
+            return real_send(topic, subject, body, edition, mode=mode, llm=llm, **kw)   # raises HeldSend
+        (rec["drafts"] if mode == "draft" else rec["sent"]).append(subject)
+        return {"action": "draft saved" if mode == "draft" else "sent", "id": "e1", "status": mode}
+    monkeypatch.setattr(core, "send", fake_send)        # the held path's inner draft save
+    monkeypatch.setattr(core, "find_edition", lambda topic, edition, api_key=None: [])   # nothing sent yet
+    monkeypatch.setattr(N.topic_mail, "send", fake_send)
+    monkeypatch.setattr(N.posts, "write_post", lambda *x, **k: rec["posts"].append(x) or N.ROOT / "posts" / "x.md")
+    monkeypatch.setattr(N.posts, "was_sent", lambda r: r.get("action") == "sent")
+    monkeypatch.setattr(text, "decision_text", lambda url: TEXT)
+    monkeypatch.setattr(read, "load_env", lambda: None)
+    if key:
+        monkeypatch.setenv("ANTHROPIC_API_KEY", key)
+    else:
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(N, "anthropic_call", call or fake_call(["Cook's claim, decision modified"]))
+    return dj, rec
+
+
+def _boom(model, prompt, max_tokens):
+    raise RuntimeError("overloaded after retries")
+
+
+def test_a_clean_run_sends(monkeypatch, tmp_path):
+    dj, rec = _main_env(monkeypatch, tmp_path)
+    assert N.main([str(dj), "--mode", "send", "--out", str(tmp_path / "out")]) == 0
+    assert len(rec["sent"]) == 1 and rec["drafts"] == [] and len(rec["posts"]) == 1
+
+
+def test_a_second_run_after_a_send_stops_before_any_model_call(monkeypatch, tmp_path):
+    import topic_mail.core as core
+    calls = []
+    dj, rec = _main_env(monkeypatch, tmp_path, call=lambda *a: calls.append(a))
+    seen = []
+    monkeypatch.setattr(core, "find_edition", lambda topic, edition, api_key=None: seen.append(edition) or
+                        [{"id": "e1", "status": "sent"}])
+    assert N.main([str(dj), "--mode", "send", "--out", str(tmp_path / "out")]) == 0
+    assert seen == ["2026-11-02"] and calls == [] and rec == {"drafts": [], "sent": [], "posts": []}
+
+
+def test_a_second_run_after_a_held_draft_still_sends(monkeypatch, tmp_path):
+    import topic_mail.core as core
+    dj, rec = _main_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(core, "find_edition", lambda topic, edition, api_key=None: [{"id": "e1", "status": "draft"}])
+    assert N.main([str(dj), "--mode", "send", "--out", str(tmp_path / "out")]) == 0
+    assert len(rec["sent"]) == 1
+
+
+def test_a_failed_subject_call_holds_the_send_and_saves_a_draft(monkeypatch, tmp_path):
+    import json
+    from topic_mail import HELD_EXIT
+    dj, rec = _main_env(monkeypatch, tmp_path, call=_boom)
+    assert N.main([str(dj), "--mode", "send", "--out", str(tmp_path / "out")]) == HELD_EXIT
+    assert rec["sent"] == [] and rec["posts"] == [] and len(rec["drafts"]) == 1
+    log = json.loads((tmp_path / "out" / "2026-11-02_eeoc.log.json").read_text())
+    assert log["llm"]["failed"] == 1 and "overloaded" in log["llm"]["failures"][0]
+
+
+def test_a_failed_subject_call_still_builds_a_draft_with_the_fallback(monkeypatch, tmp_path):
+    dj, rec = _main_env(monkeypatch, tmp_path, call=_boom)
+    assert N.main([str(dj), "--mode", "draft", "--out", str(tmp_path / "out")]) == 0
+    assert rec["drafts"] == ["EEOC decisions: Discrimination found in Veterans Affairs case"] and rec["sent"] == []
+
+
+def test_a_batch_request_that_errored_in_the_digest_holds_the_send(monkeypatch, tmp_path):
+    from topic_mail import HELD_EXIT
+    d, a = week()
+    d["llm"] = {"calls": 2, "failed": 1, "missing_key": False,
+                "failures": ["read https://x/b.pdf: batch result errored: overloaded"]}
+    dj, rec = _main_env(monkeypatch, tmp_path, d, a)
+    assert N.main([str(dj), "--mode", "send", "--out", str(tmp_path / "out")]) == HELD_EXIT
+    assert rec["sent"] == [] and rec["posts"] == [] and len(rec["drafts"]) == 1
+    d["llm"] = {"calls": 2, "failed": 0, "missing_key": False, "failures": []}   # every call worked: it sends
+    (tmp_path / "again").mkdir()
+    dj, rec = _main_env(monkeypatch, tmp_path / "again", d, a)
+    assert N.main([str(dj), "--mode", "send", "--out", str(tmp_path / "out2")]) == 0 and len(rec["sent"]) == 1
+
+
+def _record(d):
+    from topic_mail import LLMCheck
+    llm = LLMCheck(env=None)
+    N.record_digest(llm, d)
+    return llm
+
+
+def test_a_digest_written_before_the_llm_field_logs_unread_decisions_as_item_failures():
+    d, a = week()
+    d["unread"] = {URL: "model request errored"}
+    llm = _record(d)
+    assert llm.item_failures == [f"digest: {URL}: model request errored"]
+    assert llm.n_items == len(d["pick_rows"])
+    d["llm"] = {"failures": []}
+    assert _record(d).item_failures == []
+
+
+def test_one_failed_pick_in_the_digest_does_not_hold_the_send(monkeypatch, tmp_path):
+    d, a = week()
+    d["pick_rows"] = d["pick_rows"] * 3   # three picks, one failed: under the share
+    d["llm"] = {"failures": [], "item_failures": [f"text of {URL}: TimeoutError: timed out"]}
+    llm = _record(d)
+    assert llm.problems == [] and len(llm.notes) == 1
+    dj, rec = _main_env(monkeypatch, tmp_path, d, a)
+    assert N.main([str(dj), "--mode", "send", "--out", str(tmp_path / "out")]) == 0
+    assert len(rec["sent"]) == 1 and rec["drafts"] == []
+
+
+def test_more_than_half_of_the_picks_failing_in_the_digest_holds_the_send(monkeypatch, tmp_path):
+    from topic_mail import HELD_EXIT
+    d, a = week()
+    n = len(d["pick_rows"])
+    d["llm"] = {"failures": [], "item_failures": [f"read {r['url']}: refused" for r in d["pick_rows"]]}
+    dj, rec = _main_env(monkeypatch, tmp_path, d, a)
+    assert N.main([str(dj), "--mode", "send", "--out", str(tmp_path / "out")]) == HELD_EXIT and n >= 1
+    assert rec["sent"] == [] and len(rec["drafts"]) == 1
+
+
+def test_a_source_down_or_a_cap_recorded_by_the_digest_holds():
+    d, a = week()
+    assert _record({**d, "llm": {"sources_down": ["mirror: down"]}}).problems
+    assert _record({**d, "llm": {"capped_items": ["read x: cap"]}}).problems
+
+
+def test_a_decision_text_that_could_not_be_fetched_is_an_item_failure_and_a_scan_is_not():
+    from topic_mail import LLMCheck
+    d, a = week()
+
+    def down(url):
+        raise TimeoutError("timed out")
+
+    def scan(url):
+        raise ValueError("only 12 words of text (a scan with no text layer?)")
+    llm = LLMCheck(env=None)
+    llm.items(len(d["pick_rows"]))
+    N.build(d, a, down, fake_call(["Cook's claim, decision modified"]), llm)
+    assert llm.failures == [] and len(llm.item_failures) == len(d["pick_rows"]) and "TimeoutError" in llm.item_failures[0]
+    llm = LLMCheck(env=None)
+    N.build(d, a, scan, fake_call(["Cook's claim, decision modified"]), llm)
+    assert llm.failures == [] and llm.item_failures == []
+
+
+def test_a_missing_key_holds_the_send(monkeypatch, tmp_path):
+    from topic_mail import HELD_EXIT
+    dj, rec = _main_env(monkeypatch, tmp_path, key=None)
+    assert N.main([str(dj), "--mode", "send", "--out", str(tmp_path / "out")]) == HELD_EXIT
+    assert rec["sent"] == [] and rec["posts"] == [] and len(rec["drafts"]) == 1
+
+
+def test_a_quiet_week_with_no_key_fails_the_run_but_with_a_key_exits_zero(monkeypatch, tmp_path):
+    from topic_mail import HELD_EXIT
+    import read
+    monkeypatch.setattr(read, "load_env", lambda: None)
+    missing = str(tmp_path / "no-digest.json")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert N.main([missing, "--mode", "send", "--out", str(tmp_path / "out")]) == HELD_EXIT
+    assert N.main([missing, "--mode", "draft", "--out", str(tmp_path / "out")]) == 0
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-not-used")
+    assert N.main([missing, "--mode", "send", "--out", str(tmp_path / "out")]) == 0
+
+
+def test_footer_names_claude_only_when_a_claude_call_worked():
+    d, a = week()
+    d["results"] = {}                                    # the reading failed: a code-only line
+    e = N.build(d, a, lambda url: TEXT, _boom)           # and the subject call failed too
+    assert e["claude_used"] is False and "Claude" not in e["body"] and e["problems"] == []
+    e = N.build(d, a, lambda url: TEXT, fake_call(["Cook's claim, decision modified"]))   # the subject call worked
+    assert e["claude_used"] is True and e["body"].rstrip().endswith(FOOTER) and e["problems"] == []

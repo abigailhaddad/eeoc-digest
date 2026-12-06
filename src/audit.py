@@ -156,8 +156,11 @@ def main() -> int:
     if a.append_to:
         repo = os.environ.get("GITHUB_REPOSITORY")   # absolute link so it works in the issue and email
         link = f"https://github.com/{repo}/blob/main/digests/proof/{out.name}" if repo else f"proof/{out.name}"
-        with open(Path(a.append_to).resolve(), "a", encoding="utf-8") as fh:
-            fh.write(f"\n{line} Proof: [{out.name}]({link})\n")
+        target = Path(a.append_to).resolve()
+        note = f"\n{line} Proof: [{out.name}]({link})\n"
+        if note not in target.read_text(encoding="utf-8"):   # a second run of the same day must not append it again
+            with open(target, "a", encoding="utf-8") as fh:
+                fh.write(note)
     return 1 if (stats["wrong_page"] or stats["not_found"] or stats["errors"]) else 0
 
 

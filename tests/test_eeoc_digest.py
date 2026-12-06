@@ -252,3 +252,151 @@ def test_the_default_spending_limit_is_the_workflows():
     wf = (Path(__file__).resolve().parent.parent / ".github" / "workflows" / "weekly.yml").read_text()
     assert digest.DEFAULT_CAP_USD == 5.0
     assert "default: \"5\"" in wf and "inputs.cap || '5'" in wf
+
+
+# ---- failed calls and fetches (2026-12-06: any failure holds the send; newsletter.py reads the JSON's "llm") ------
+
+DOC = "[[Page 1]]\nThe Commission finds that the agency violated the settlement agreement in this case. " + "word " * 200
+BATCH_READING = {"about": "A settlement case.", "headline": "H", "what_happened": "W.", "commission_decision": "modified",
+           "discrimination": "found", "relief": "R", "not_stated": [],
+           "points": [{"point": "P", "quote": "The Commission finds that the agency violated the settlement agreement",
+                       "page": 1}]}
+
+
+class _BatchClient:
+    """One result per request, in order: "succeeded" (a usable reading), "truncated" (succeeded, but stopped at
+    max_tokens), or "errored"/"expired"/"canceled"."""
+
+    def __init__(self, *kinds):
+        from types import SimpleNamespace as NS
+        msg = NS(stop_reason="end_turn", content=[NS(type="text", text=json.dumps(BATCH_READING))],
+                 usage=NS(input_tokens=1000, output_tokens=100))
+        cut = NS(stop_reason="max_tokens", content=[], usage=msg.usage)
+        err = NS(type="error", error=NS(type="overloaded_error", message="Overloaded"))
+
+        def result(kind):
+            if kind in ("succeeded", "truncated"):
+                return NS(type="succeeded", message=msg if kind == "succeeded" else cut)
+            return NS(type=kind, error=err)
+        self.messages = NS(count_tokens=lambda **kw: NS(input_tokens=1000),
+                           batches=NS(create=lambda requests: NS(id="batch-1"),
+                                      results=lambda bid: [NS(custom_id=f"read-{i}", result=result(k))
+                                                           for i, k in enumerate(kinds)]))
+
+
+def _read_run(monkeypatch, tmp_path, client, text_of, names=("a", "b")):
+    from datetime import date
+    import read
+    decisions = [{**row(n, found=True), "url": f"https://x/{n}.pdf", "first_seen": "2026-11-05"} for n in names]
+    monkeypatch.setattr(read, "make_client", lambda: client)
+    monkeypatch.setattr(digest, "decision_text", text_of)
+    monkeypatch.setattr(digest, "poll", lambda c, bid: None)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-not-used")
+    assert _run_main(monkeypatch, tmp_path, _listing(*names), decisions) == 0
+    out = tmp_path / "digests" / f"{date.today().isoformat()}.json"
+    state = tmp_path / "state" / "digested.json"
+    return json.loads(out.read_text()), (json.loads(state.read_text()) if state.exists() else None)
+
+
+def test_every_call_worked_records_no_failure_and_marks_the_files(monkeypatch, tmp_path):
+    d, state = _read_run(monkeypatch, tmp_path, _BatchClient("succeeded", "succeeded"), lambda url: DOC)
+    assert d["llm"]["failed"] == 0 and d["llm"]["calls"] == 2 and len(d["results"]) == 2
+    assert state["digested_urls"] == ["https://x/a.pdf", "https://x/b.pdf"]
+
+
+def test_an_errored_expired_or_canceled_batch_result_is_a_failure_and_marks_nothing(monkeypatch, tmp_path):
+    for kind in ("errored", "expired", "canceled"):
+        (tmp_path / kind).mkdir()
+        d, state = _read_run(monkeypatch, tmp_path / kind, _BatchClient("succeeded", kind), lambda url: DOC)
+        assert d["llm"]["failed"] == 1 and f"batch result {kind}" in d["llm"]["failures"][0], kind
+        assert d["unread"] == {"https://x/b.pdf": f"model request {kind}"} and len(d["results"]) == 1
+        assert state is None   # nothing marked digested: a rerun or next week's run reads them again
+
+
+def test_unusable_output_for_the_only_pick_is_a_refusal_over_the_share_and_holds(monkeypatch, tmp_path):
+    # one of one pick: 100% of the items, so the send is held (and nothing is marked)
+    d, state = _read_run(monkeypatch, tmp_path, _BatchClient("truncated"), lambda url: DOC, names=("a",))
+    assert d["llm"]["failed"] == 0 and d["llm"]["items"] == 1 and "max_tokens" in d["llm"]["item_failures"][0]
+    assert d["llm"]["problems"] and state is None
+
+
+def test_one_unusable_answer_among_several_picks_is_logged_not_held(monkeypatch, tmp_path):
+    d, state = _read_run(monkeypatch, tmp_path, _BatchClient("succeeded", "succeeded", "truncated"), lambda url: DOC,
+                         names=("a", "b", "c"))
+    assert d["llm"]["problems"] == [] and d["llm"]["items"] == 3
+    assert len(d["llm"]["notes"]) == 1 and "https://x/c.pdf" in d["llm"]["notes"][0]
+    assert d["unread"]["https://x/c.pdf"].startswith("model output unusable")
+    assert state is not None   # the email goes out listing it as not read, so the files are marked
+
+
+def test_a_failed_fetch_is_an_item_failure_and_a_scan_is_not_a_failure(monkeypatch, tmp_path):
+    def text_of(url):
+        if url.endswith("c.pdf"):
+            raise TimeoutError("timed out")
+        return DOC
+    (tmp_path / "net").mkdir()
+    d, state = _read_run(monkeypatch, tmp_path / "net", _BatchClient("succeeded", "succeeded"), text_of,
+                         names=("a", "b", "c"))
+    assert d["llm"]["failed"] == 0 and "TimeoutError" in d["llm"]["item_failures"][0] and d["llm"]["problems"] == []
+    assert state is not None
+
+    def scan(url):
+        if url.endswith("b.pdf"):
+            raise ValueError("only 12 words of text (a scan with no text layer?)")
+        return DOC
+    (tmp_path / "scan").mkdir()
+    d, state = _read_run(monkeypatch, tmp_path / "scan", _BatchClient("succeeded"), scan)
+    assert d["llm"]["item_failures"] == [] and "scan" in d["unread"]["https://x/b.pdf"] and state is not None
+
+
+def test_more_than_half_of_the_picks_failing_holds_and_marks_nothing(monkeypatch, tmp_path):
+    def text_of(url):
+        if not url.endswith("a.pdf"):
+            raise TimeoutError("timed out")
+        return DOC
+    d, state = _read_run(monkeypatch, tmp_path, _BatchClient("succeeded"), text_of, names=("a", "b", "c"))
+    assert len(d["llm"]["item_failures"]) == 2 and d["llm"]["problems"] and d["llm"]["notes"] == [] and state is None
+
+
+def test_a_crashed_quote_check_is_our_failure_and_holds(monkeypatch, tmp_path):
+    def crash(*a, **k):
+        raise RuntimeError("check bug")
+    monkeypatch.setattr(digest, "check", crash)
+    d, _ = _read_run(monkeypatch, tmp_path, _BatchClient("succeeded", "succeeded"), lambda url: DOC, names=("a", "b", "c")[:2])
+    assert len(d["llm"]["failures"]) == 2 and d["llm"]["item_failures"] == [] and d["llm"]["problems"]   # our code broke: holds
+
+
+def test_one_crashed_quote_check_among_several_picks_still_holds(monkeypatch, tmp_path):
+    calls = []
+    def crash_once(*a, **k):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("check bug")
+        return []
+    monkeypatch.setattr(digest, "check", crash_once)
+    d, _ = _read_run(monkeypatch, tmp_path, _BatchClient("succeeded", "succeeded", "succeeded"), lambda url: DOC, names=("a", "b", "c"))
+    assert len(d["llm"]["failures"]) == 1 and "quote check" in d["llm"]["failures"][0] and d["llm"]["problems"]
+
+
+def test_the_client_is_built_through_topic_mail_anthropic_client(monkeypatch):
+    import read, topic_mail
+    seen = {}
+    monkeypatch.setattr(topic_mail, "anthropic_client", lambda **kw: seen.update(kw) or "client")
+    monkeypatch.setenv("ANTHROPIC_WORKSPACE_ID", "ws_1")
+    assert read.make_client() == "client"
+    assert seen["default_headers"] == {"anthropic-workspace-id": "ws_1"}
+
+
+def test_audit_does_not_append_its_line_twice_on_a_second_run(monkeypatch, tmp_path):
+    import json
+    d = tmp_path / "2026-11-09.json"
+    d.write_text(json.dumps({"results": {"u": {}}}))
+    md = tmp_path / "2026-11-09.md"
+    md.write_text("# digest\n")
+    monkeypatch.setattr(audit, "audit", lambda raw: ("text", {"wrong_page": 0, "not_found": 0, "errors": 0}))
+    monkeypatch.setattr(audit, "summary_line", lambda stats: "Audit: all ok.")
+    monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+    for _ in range(2):
+        monkeypatch.setattr("sys.argv", ["audit.py", str(d), "--append-to", str(md)])
+        assert audit.main() == 0
+    assert md.read_text().count("Proof:") == 1

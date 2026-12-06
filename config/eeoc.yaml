@@ -35,8 +35,9 @@ prompts:
 # that bullet's checked text only (agency, the line on what the case was about, the outcome sentence(s); not the
 # date). Same pattern as abigailhaddad/federal-ja-documents' digest subject. The code puts text.subject_prefix and
 # ": " in front, takes the first option that fits newsletter.SUBJECT_MAX_CHARS and passes newsletter.subject_problems,
-# and otherwise uses the bullet's line cut at a word. <<MAX>>, <<AIM>> and <<PREFIX>> are filled in by the code. Haiku cannot
-# count characters, so it is asked for three options, longest to shortest, aiming at aim characters, well under the
+# and otherwise uses the fixed-word fallback (subject_fallback). A call that fails (an error, not options the checks turn
+# down) also falls back in a draft, but holds a send (an API failure; topic_mail.LLMCheck). <<MAX>>, <<AIM>> and <<PREFIX>> are
+# filled in by the code. Haiku cannot count characters, so it is asked for three options, longest to shortest, aiming at aim characters, well under the
 # limit (asked for the limit itself, most first and second options ran over on the Nov 2-8 edition). max_usd is the
 # spending limit for the one call: a worst-case estimate over it (before the call) or an actual cost over it (after)
 # stops the email with an error, so the run fails and nothing is sent.

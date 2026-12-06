@@ -8,7 +8,20 @@
   5. One Message Batch (50% price): one read per pick.
   6. Verify every quote against its document and page; compare the model's reading of
      "was discrimination found" with the extracted field.
-  7. Write digests/<date>.md and .json; mark the files digested.
+  7. Write digests/<date>.md and .json; mark the files digested, unless the send is held (see Failures).
+
+Failures (owner's rule, revised 2026-12-05), recorded in one topic_mail.LLMCheck:
+- A model call that failed (a batch result that is errored, expired or canceled; a missing ANTHROPIC_API_KEY) holds
+  the send: llm.failed. So does a quote check that crashed (our own code breaking, not the pick's fault).
+- One pick that broke on its own is an item failure and holds nothing by itself: a pick whose text couldn't be fetched
+  (llm.item_failed), a response the model gave no usable answer for (refusal, truncation, invalid JSON: llm.refused). It is listed in the digest as not read, goes out as a code-only
+  line, and is logged in the JSON ("llm": item_failures, notes). The items are the picks the run tried to read
+  (llm.items(len(picks))); more than half failing holds the send.
+The digest JSON carries the check's summary ("llm"), which newsletter.py reads. A held run (a failed call, or more than half the picks failing) doesn't mark
+its files digested, so a rerun or next week's run reads them again; a run with only item failures under the share
+does mark them (the email said which were not read). A pick that is a scan with no text layer, or a file type that
+isn't read, is not a failure: text.decision_text rejects it the same way every time. Failing to load the listing or
+decisions at all (data.load_remote) raises and ends the run before any digest or email.
 
 The GitHub issue (email) is created by the workflow from the digest file.
 Usage: python src/digest.py [--k 8] [--cap 5] [--dry-run] [--no-read]
@@ -28,6 +41,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from anthropic.types.message_create_params import MessageCreateParamsNonStreaming  # noqa: E402
 from anthropic.types.messages.batch_create_params import Request  # noqa: E402
+from topic_mail import LLMCheck, retry_waited  # noqa: E402
 
 import data  # noqa: E402
 import pick as picker  # noqa: E402
@@ -216,13 +230,18 @@ def main() -> int:
     picks, n_scoring = picker.pick(batch["decisions"], args.k)
     print(f"{len(batch['files'])} new files, {st['n']} extracted; {n_scoring} score above zero, reading {len(picks)}")
 
+    llm = LLMCheck()   # newsletter.py reads the summary: a failed call holds the send; one failed pick doesn't
+    llm.items(len(picks))   # the denominator for "more than half of the picks failed"
     texts, unread = {}, {}
     if not args.no_read:
         for row in picks:
             try:
                 texts[row["url"]] = decision_text(row["url"])
-            except Exception as e:  # listed in the digest, never silently dropped
+            except ValueError as e:  # a scan or a file type that isn't read: the same every run, not a failure
                 unread[row["url"]] = str(e)
+            except Exception as e:  # a fetch that failed for this one pick: listed in the digest, not a hold
+                unread[row["url"]] = str(e)
+                llm.item_failed(f"text of {row['url']}", e)
 
     results, cost = {}, 0.0
     if texts and not args.no_read:
@@ -244,21 +263,27 @@ def main() -> int:
         poll(client, b.id)
         for res in client.messages.batches.results(b.id):
             row = reqs[res.custom_id][0]
-            if res.result.type != "succeeded":
+            if res.result.type != "succeeded":   # errored, expired or canceled: a failed API call, holds the send
                 unread[row["url"]] = f"model request {res.result.type}"
+                err = getattr(getattr(res.result, "error", None), "error", None)
+                llm.failed(f"read {row['url']}", f"batch result {res.result.type}"
+                           + (f": {getattr(err, 'message', err)}" if err else ""))
                 continue
             cost += read.batch_cost(res.result.message, MODEL)   # billed whatever happens next, usable or not
             try:
                 r = read.parse_message(res.result.message, MODEL)
             except Exception as e:
-                unread[row["url"]] = f"model output unusable: {e}"
+                unread[row["url"]] = f"model output unusable: {e}"   # a refusal, truncation or invalid JSON
+                llm.refused(f"read {row['url']}", f"{type(e).__name__}: {e}")
                 continue
             try:
                 r["verification"] = check(texts[row["url"]], [{"quote": p["quote"], "page": p["page"]}
                                                               for p in r["reading"]["points"]])
-            except Exception as e:
+            except Exception as e:   # the check crashed (not a quote it rejected): this pick's reading is lost
                 unread[row["url"]] = f"quote check failed: {type(e).__name__}: {e}"
+                llm.failed(f"quote check {row['url']}", e)   # our own code broke: that is on us, so it holds
                 continue
+            llm.ok()
             results[row["url"]] = r
         if cost > args.cap:   # the running tally: the batch is paid for, but nothing is written, committed or sent
             raise read.SpendLimitError(f"this run's batch cost ${cost:.2f}, over its ${args.cap:.2f} spending limit "
@@ -276,13 +301,23 @@ def main() -> int:
          "first_seen_min": min(data.day(r["first_seen"]) for r in batch["files"]),
          "first_seen_max": max(data.day(r["first_seen"]) for r in batch["files"]),
          "n_files": len(batch["files"]), "n_unextracted": len(batch["unextracted"]),
-         "n_scoring": n_scoring}, indent=1, ensure_ascii=False, default=str))
-    if not (args.no_read or args.no_mark):   # tests and dry runs never mark files digested
+         "n_scoring": n_scoring,
+         "llm": {**llm.summary(), "notes": llm.notes, "problems": llm.problems,
+                 "retry_waited_s": round(retry_waited(), 1)}}, indent=1, ensure_ascii=False, default=str))
+    if llm.notes:
+        print(f"{len(llm.notes)} pick(s) not read, under the share that holds a send: " + " | ".join(llm.notes),
+              file=sys.stderr)
+    # a failed call, a cap or past half the picks failing holds the email; the files stay unread so a rerun or next
+    # week's run reads them again (a missing key alone doesn't stop the marking: no pick was sent to the model)
+    held = bool(llm.failures or llm.capped_items or llm.sources_down or llm.items_over_share)
+    if held:
+        print("not marking files digested: " + "; ".join(llm.problems), file=sys.stderr)
+    elif not (args.no_read or args.no_mark):   # tests and dry runs never mark files digested
         # only files with extracted fields: the rest are counted once the extraction job reaches them
         state["digested_urls"] = sorted(set(state["digested_urls"]) | {r["url"] for r in batch["decisions"]})
         state["last_digest"] = today
         data.save_state(state, args.state)
-    print(f"wrote {out.name}; cost ${cost:.2f}; unread: {len(unread)}")
+    print(f"wrote {out.name}; cost ${cost:.2f}; unread: {len(unread)}; failed calls: {len(llm.failures)}; failed picks: {len(llm.item_failures)}")
     return 0
 
 
