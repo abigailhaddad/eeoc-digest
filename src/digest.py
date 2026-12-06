@@ -8,7 +8,15 @@
   5. One Message Batch (50% price): one read per pick.
   6. Verify every quote against its document and page; compare the model's reading of
      "was discrimination found" with the extracted field.
-  7. Write digests/<date>.md and .json; mark the files digested.
+  7. Write digests/<date>.md and .json; mark the files digested, unless a model call or a pick's fetch failed.
+
+Failures (2026-12-06, owner's rule: any failed model call holds the send): a batch result that is errored, expired or
+canceled, a response that can't be used (refusal, truncation, invalid JSON), a quote check that crashes, and a pick
+whose text couldn't be fetched are each recorded in one topic_mail.LLMCheck. The digest still lists them as not read,
+and its JSON carries the check's summary ("llm"), which newsletter.py reads: with any failure the email is held
+(draft saved, run failed) instead of sent with code-only lines. A run with a failure doesn't mark its files digested,
+so a rerun or next week's run reads them again. A pick that is a scan with no text layer, or a file type that isn't
+read, is not a failure: text.decision_text rejects it the same way every time.
 
 The GitHub issue (email) is created by the workflow from the digest file.
 Usage: python src/digest.py [--k 8] [--cap 5] [--dry-run] [--no-read]
@@ -28,6 +36,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from anthropic.types.message_create_params import MessageCreateParamsNonStreaming  # noqa: E402
 from anthropic.types.messages.batch_create_params import Request  # noqa: E402
+from topic_mail import LLMCheck  # noqa: E402
 
 import data  # noqa: E402
 import pick as picker  # noqa: E402
@@ -216,13 +225,17 @@ def main() -> int:
     picks, n_scoring = picker.pick(batch["decisions"], args.k)
     print(f"{len(batch['files'])} new files, {st['n']} extracted; {n_scoring} score above zero, reading {len(picks)}")
 
+    llm = LLMCheck()   # every failure below holds the newsletter's send (newsletter.py reads the summary)
     texts, unread = {}, {}
     if not args.no_read:
         for row in picks:
             try:
                 texts[row["url"]] = decision_text(row["url"])
-            except Exception as e:  # listed in the digest, never silently dropped
+            except ValueError as e:  # a scan or a file type that isn't read: the same every run, not a failure
                 unread[row["url"]] = str(e)
+            except Exception as e:  # a fetch that failed: listed in the digest and holds the send
+                unread[row["url"]] = str(e)
+                llm.failed(f"text of {row['url']}", e)
 
     results, cost = {}, 0.0
     if texts and not args.no_read:
@@ -244,21 +257,27 @@ def main() -> int:
         poll(client, b.id)
         for res in client.messages.batches.results(b.id):
             row = reqs[res.custom_id][0]
-            if res.result.type != "succeeded":
+            if res.result.type != "succeeded":   # errored, expired or canceled: a failed call
                 unread[row["url"]] = f"model request {res.result.type}"
+                err = getattr(getattr(res.result, "error", None), "error", None)
+                llm.failed(f"read {row['url']}", f"batch result {res.result.type}"
+                           + (f": {getattr(err, 'message', err)}" if err else ""))
                 continue
             cost += read.batch_cost(res.result.message, MODEL)   # billed whatever happens next, usable or not
             try:
                 r = read.parse_message(res.result.message, MODEL)
             except Exception as e:
                 unread[row["url"]] = f"model output unusable: {e}"
+                llm.failed(f"read {row['url']}", e)
                 continue
             try:
                 r["verification"] = check(texts[row["url"]], [{"quote": p["quote"], "page": p["page"]}
                                                               for p in r["reading"]["points"]])
-            except Exception as e:
+            except Exception as e:   # the check crashed (not a quote it rejected): the reading is lost
                 unread[row["url"]] = f"quote check failed: {type(e).__name__}: {e}"
+                llm.failed(f"quote check {row['url']}", e)
                 continue
+            llm.ok()
             results[row["url"]] = r
         if cost > args.cap:   # the running tally: the batch is paid for, but nothing is written, committed or sent
             raise read.SpendLimitError(f"this run's batch cost ${cost:.2f}, over its ${args.cap:.2f} spending limit "
@@ -276,13 +295,16 @@ def main() -> int:
          "first_seen_min": min(data.day(r["first_seen"]) for r in batch["files"]),
          "first_seen_max": max(data.day(r["first_seen"]) for r in batch["files"]),
          "n_files": len(batch["files"]), "n_unextracted": len(batch["unextracted"]),
-         "n_scoring": n_scoring}, indent=1, ensure_ascii=False, default=str))
-    if not (args.no_read or args.no_mark):   # tests and dry runs never mark files digested
+         "n_scoring": n_scoring,
+         "llm": llm.summary()}, indent=1, ensure_ascii=False, default=str))
+    if llm.failures:   # the email is held; the files stay unread so a rerun or next week's run reads them again
+        print("not marking files digested: " + "; ".join(llm.problems), file=sys.stderr)
+    elif not (args.no_read or args.no_mark):   # tests and dry runs never mark files digested
         # only files with extracted fields: the rest are counted once the extraction job reaches them
         state["digested_urls"] = sorted(set(state["digested_urls"]) | {r["url"] for r in batch["decisions"]})
         state["last_digest"] = today
         data.save_state(state, args.state)
-    print(f"wrote {out.name}; cost ${cost:.2f}; unread: {len(unread)}")
+    print(f"wrote {out.name}; cost ${cost:.2f}; unread: {len(unread)}; failed calls or fetches: {len(llm.failures)}")
     return 0
 
 

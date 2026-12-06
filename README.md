@@ -12,7 +12,7 @@ Unofficial; not affiliated with EEOC. Code keeps complainants' pseudonyms, state
 
 ## How it works
 
-- [`.github/workflows/weekly.yml`](.github/workflows/weekly.yml): the schedule, the spending limit (over it the run fails and nothing is sent), and when the email saves a draft or sends
+- [`.github/workflows/weekly.yml`](.github/workflows/weekly.yml): the schedule, the spending limit (over it the run fails and nothing is sent), and when the email saves a draft or sends; a failed Claude call or decision download, or a missing API key, holds the send (a draft is saved and the run fails)
 - [`data.py`](src/data.py): the decisions first listed since the last digest
 - [`stats.py`](src/stats.py): counts from the extracted fields, no model
 - [`pick.py`](src/pick.py): which decisions are read in full, by a fixed score

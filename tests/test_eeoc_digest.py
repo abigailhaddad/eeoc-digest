@@ -252,3 +252,85 @@ def test_the_default_spending_limit_is_the_workflows():
     wf = (Path(__file__).resolve().parent.parent / ".github" / "workflows" / "weekly.yml").read_text()
     assert digest.DEFAULT_CAP_USD == 5.0
     assert "default: \"5\"" in wf and "inputs.cap || '5'" in wf
+
+
+# ---- failed calls and fetches (2026-12-06: any failure holds the send; newsletter.py reads the JSON's "llm") ------
+
+DOC = "[[Page 1]]\nThe Commission finds that the agency violated the settlement agreement in this case. " + "word " * 200
+BATCH_READING = {"about": "A settlement case.", "headline": "H", "what_happened": "W.", "commission_decision": "modified",
+           "discrimination": "found", "relief": "R", "not_stated": [],
+           "points": [{"point": "P", "quote": "The Commission finds that the agency violated the settlement agreement",
+                       "page": 1}]}
+
+
+class _BatchClient:
+    """One result per request, in order: "succeeded" (a usable reading), "truncated" (succeeded, but stopped at
+    max_tokens), or "errored"/"expired"/"canceled"."""
+
+    def __init__(self, *kinds):
+        from types import SimpleNamespace as NS
+        msg = NS(stop_reason="end_turn", content=[NS(type="text", text=json.dumps(BATCH_READING))],
+                 usage=NS(input_tokens=1000, output_tokens=100))
+        cut = NS(stop_reason="max_tokens", content=[], usage=msg.usage)
+        err = NS(type="error", error=NS(type="overloaded_error", message="Overloaded"))
+
+        def result(kind):
+            if kind in ("succeeded", "truncated"):
+                return NS(type="succeeded", message=msg if kind == "succeeded" else cut)
+            return NS(type=kind, error=err)
+        self.messages = NS(count_tokens=lambda **kw: NS(input_tokens=1000),
+                           batches=NS(create=lambda requests: NS(id="batch-1"),
+                                      results=lambda bid: [NS(custom_id=f"read-{i}", result=result(k))
+                                                           for i, k in enumerate(kinds)]))
+
+
+def _read_run(monkeypatch, tmp_path, client, text_of, names=("a", "b")):
+    from datetime import date
+    import read
+    decisions = [{**row(n, found=True), "url": f"https://x/{n}.pdf", "first_seen": "2026-11-05"} for n in names]
+    monkeypatch.setattr(read, "make_client", lambda: client)
+    monkeypatch.setattr(digest, "decision_text", text_of)
+    monkeypatch.setattr(digest, "poll", lambda c, bid: None)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-not-used")
+    assert _run_main(monkeypatch, tmp_path, _listing(*names), decisions) == 0
+    out = tmp_path / "digests" / f"{date.today().isoformat()}.json"
+    state = tmp_path / "state" / "digested.json"
+    return json.loads(out.read_text()), (json.loads(state.read_text()) if state.exists() else None)
+
+
+def test_every_call_worked_records_no_failure_and_marks_the_files(monkeypatch, tmp_path):
+    d, state = _read_run(monkeypatch, tmp_path, _BatchClient("succeeded", "succeeded"), lambda url: DOC)
+    assert d["llm"]["failed"] == 0 and d["llm"]["calls"] == 2 and len(d["results"]) == 2
+    assert state["digested_urls"] == ["https://x/a.pdf", "https://x/b.pdf"]
+
+
+def test_an_errored_expired_or_canceled_batch_result_is_a_failure_and_marks_nothing(monkeypatch, tmp_path):
+    for kind in ("errored", "expired", "canceled"):
+        (tmp_path / kind).mkdir()
+        d, state = _read_run(monkeypatch, tmp_path / kind, _BatchClient("succeeded", kind), lambda url: DOC)
+        assert d["llm"]["failed"] == 1 and f"batch result {kind}" in d["llm"]["failures"][0], kind
+        assert d["unread"] == {"https://x/b.pdf": f"model request {kind}"} and len(d["results"]) == 1
+        assert state is None   # nothing marked digested: a rerun or next week's run reads them again
+
+
+def test_unusable_output_is_a_failure(monkeypatch, tmp_path):
+    d, state = _read_run(monkeypatch, tmp_path, _BatchClient("truncated"), lambda url: DOC, names=("a",))
+    assert d["llm"]["failed"] == 1 and "max_tokens" in d["llm"]["failures"][0] and state is None
+
+
+def test_a_failed_fetch_is_a_failure_but_a_scan_is_not(monkeypatch, tmp_path):
+    def text_of(url):
+        if url.endswith("b.pdf"):
+            raise TimeoutError("timed out")
+        return DOC
+    (tmp_path / "net").mkdir()
+    d, state = _read_run(monkeypatch, tmp_path / "net", _BatchClient("succeeded"), text_of)
+    assert d["llm"]["failed"] == 1 and "TimeoutError" in d["llm"]["failures"][0] and state is None
+
+    def scan(url):
+        if url.endswith("b.pdf"):
+            raise ValueError("only 12 words of text (a scan with no text layer?)")
+        return DOC
+    (tmp_path / "scan").mkdir()
+    d, state = _read_run(monkeypatch, tmp_path / "scan", _BatchClient("succeeded"), scan)
+    assert d["llm"]["failed"] == 0 and "scan" in d["unread"]["https://x/b.pdf"] and state is not None
