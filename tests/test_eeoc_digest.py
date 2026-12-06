@@ -358,9 +358,45 @@ def test_more_than_half_of_the_picks_failing_holds_and_marks_nothing(monkeypatch
     assert len(d["llm"]["item_failures"]) == 2 and d["llm"]["problems"] and d["llm"]["notes"] == [] and state is None
 
 
-def test_a_failed_quote_check_is_an_item_failure(monkeypatch, tmp_path):
+def test_a_crashed_quote_check_is_our_failure_and_holds(monkeypatch, tmp_path):
     def crash(*a, **k):
         raise RuntimeError("check bug")
     monkeypatch.setattr(digest, "check", crash)
     d, _ = _read_run(monkeypatch, tmp_path, _BatchClient("succeeded", "succeeded"), lambda url: DOC, names=("a", "b", "c")[:2])
-    assert len(d["llm"]["item_failures"]) == 2 and d["llm"]["problems"]   # both picks: over the share
+    assert len(d["llm"]["failures"]) == 2 and d["llm"]["item_failures"] == [] and d["llm"]["problems"]   # our code broke: holds
+
+
+def test_one_crashed_quote_check_among_several_picks_still_holds(monkeypatch, tmp_path):
+    calls = []
+    def crash_once(*a, **k):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("check bug")
+        return []
+    monkeypatch.setattr(digest, "check", crash_once)
+    d, _ = _read_run(monkeypatch, tmp_path, _BatchClient("succeeded", "succeeded", "succeeded"), lambda url: DOC, names=("a", "b", "c"))
+    assert len(d["llm"]["failures"]) == 1 and "quote check" in d["llm"]["failures"][0] and d["llm"]["problems"]
+
+
+def test_the_client_is_built_through_topic_mail_anthropic_client(monkeypatch):
+    import read, topic_mail
+    seen = {}
+    monkeypatch.setattr(topic_mail, "anthropic_client", lambda **kw: seen.update(kw) or "client")
+    monkeypatch.setenv("ANTHROPIC_WORKSPACE_ID", "ws_1")
+    assert read.make_client() == "client"
+    assert seen["default_headers"] == {"anthropic-workspace-id": "ws_1"}
+
+
+def test_audit_does_not_append_its_line_twice_on_a_second_run(monkeypatch, tmp_path):
+    import json
+    d = tmp_path / "2026-11-09.json"
+    d.write_text(json.dumps({"results": {"u": {}}}))
+    md = tmp_path / "2026-11-09.md"
+    md.write_text("# digest\n")
+    monkeypatch.setattr(audit, "audit", lambda raw: ("text", {"wrong_page": 0, "not_found": 0, "errors": 0}))
+    monkeypatch.setattr(audit, "summary_line", lambda stats: "Audit: all ok.")
+    monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+    for _ in range(2):
+        monkeypatch.setattr("sys.argv", ["audit.py", str(d), "--append-to", str(md)])
+        assert audit.main() == 0
+    assert md.read_text().count("Proof:") == 1

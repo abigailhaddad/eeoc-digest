@@ -387,6 +387,8 @@ def test_hitting_the_spending_limit_sends_nothing(monkeypatch, tmp_path):
     (tmp_path / "proof").mkdir()
     (tmp_path / "proof" / "2026-11-08.json").write_text(json.dumps(a))
     sent, posted = [], []
+    import topic_mail.core as core
+    monkeypatch.setattr(core, "find_edition", lambda topic, edition, api_key=None: [])
     monkeypatch.setattr(N.topic_mail, "send", lambda *x, **k: sent.append(x) or {"action": "sent"})
     monkeypatch.setattr(N.posts, "write_post", lambda *x, **k: posted.append(x))
     monkeypatch.setattr(text, "decision_text", lambda url: TEXT)
@@ -538,6 +540,7 @@ def _main_env(monkeypatch, tmp_path, d=None, a=None, key="test-not-used", call=N
         (rec["drafts"] if mode == "draft" else rec["sent"]).append(subject)
         return {"action": "draft saved" if mode == "draft" else "sent", "id": "e1", "status": mode}
     monkeypatch.setattr(core, "send", fake_send)        # the held path's inner draft save
+    monkeypatch.setattr(core, "find_edition", lambda topic, edition, api_key=None: [])   # nothing sent yet
     monkeypatch.setattr(N.topic_mail, "send", fake_send)
     monkeypatch.setattr(N.posts, "write_post", lambda *x, **k: rec["posts"].append(x) or N.ROOT / "posts" / "x.md")
     monkeypatch.setattr(N.posts, "was_sent", lambda r: r.get("action") == "sent")
@@ -559,6 +562,25 @@ def test_a_clean_run_sends(monkeypatch, tmp_path):
     dj, rec = _main_env(monkeypatch, tmp_path)
     assert N.main([str(dj), "--mode", "send", "--out", str(tmp_path / "out")]) == 0
     assert len(rec["sent"]) == 1 and rec["drafts"] == [] and len(rec["posts"]) == 1
+
+
+def test_a_second_run_after_a_send_stops_before_any_model_call(monkeypatch, tmp_path):
+    import topic_mail.core as core
+    calls = []
+    dj, rec = _main_env(monkeypatch, tmp_path, call=lambda *a: calls.append(a))
+    seen = []
+    monkeypatch.setattr(core, "find_edition", lambda topic, edition, api_key=None: seen.append(edition) or
+                        [{"id": "e1", "status": "sent"}])
+    assert N.main([str(dj), "--mode", "send", "--out", str(tmp_path / "out")]) == 0
+    assert seen == ["2026-11-02"] and calls == [] and rec == {"drafts": [], "sent": [], "posts": []}
+
+
+def test_a_second_run_after_a_held_draft_still_sends(monkeypatch, tmp_path):
+    import topic_mail.core as core
+    dj, rec = _main_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(core, "find_edition", lambda topic, edition, api_key=None: [{"id": "e1", "status": "draft"}])
+    assert N.main([str(dj), "--mode", "send", "--out", str(tmp_path / "out")]) == 0
+    assert len(rec["sent"]) == 1
 
 
 def test_a_failed_subject_call_holds_the_send_and_saves_a_draft(monkeypatch, tmp_path):

@@ -48,7 +48,8 @@ def make_client() -> anthropic.Anthropic:
     """The key isn't scoped to a workspace, so requests name one in a header."""
     load_env()
     ws = os.environ.get("ANTHROPIC_WORKSPACE_ID")
-    return anthropic.Anthropic(default_headers={"anthropic-workspace-id": ws} if ws else None)
+    from topic_mail import anthropic_client   # retries overloads for minutes (waits of 2 to 120 s), not seconds
+    return anthropic_client(default_headers={"anthropic-workspace-id": ws} if ws else None)
 
 
 class Point(BaseModel):

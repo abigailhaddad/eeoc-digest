@@ -12,10 +12,9 @@
 
 Failures (owner's rule, revised 2026-12-05), recorded in one topic_mail.LLMCheck:
 - A model call that failed (a batch result that is errored, expired or canceled; a missing ANTHROPIC_API_KEY) holds
-  the send: llm.failed.
+  the send: llm.failed. So does a quote check that crashed (our own code breaking, not the pick's fault).
 - One pick that broke on its own is an item failure and holds nothing by itself: a pick whose text couldn't be fetched
-  (llm.item_failed), a response the model gave no usable answer for (refusal, truncation, invalid JSON: llm.refused),
-  a quote check that crashed on it (llm.item_failed). It is listed in the digest as not read, goes out as a code-only
+  (llm.item_failed), a response the model gave no usable answer for (refusal, truncation, invalid JSON: llm.refused). It is listed in the digest as not read, goes out as a code-only
   line, and is logged in the JSON ("llm": item_failures, notes). The items are the picks the run tried to read
   (llm.items(len(picks))); more than half failing holds the send.
 The digest JSON carries the check's summary ("llm"), which newsletter.py reads. A held run (a failed call, or more than half the picks failing) doesn't mark
@@ -42,7 +41,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from anthropic.types.message_create_params import MessageCreateParamsNonStreaming  # noqa: E402
 from anthropic.types.messages.batch_create_params import Request  # noqa: E402
-from topic_mail import LLMCheck  # noqa: E402
+from topic_mail import LLMCheck, retry_waited  # noqa: E402
 
 import data  # noqa: E402
 import pick as picker  # noqa: E402
@@ -282,7 +281,7 @@ def main() -> int:
                                                               for p in r["reading"]["points"]])
             except Exception as e:   # the check crashed (not a quote it rejected): this pick's reading is lost
                 unread[row["url"]] = f"quote check failed: {type(e).__name__}: {e}"
-                llm.item_failed(f"quote check {row['url']}", e)
+                llm.failed(f"quote check {row['url']}", e)   # our own code broke: that is on us, so it holds
                 continue
             llm.ok()
             results[row["url"]] = r
@@ -303,7 +302,8 @@ def main() -> int:
          "first_seen_max": max(data.day(r["first_seen"]) for r in batch["files"]),
          "n_files": len(batch["files"]), "n_unextracted": len(batch["unextracted"]),
          "n_scoring": n_scoring,
-         "llm": {**llm.summary(), "notes": llm.notes, "problems": llm.problems}}, indent=1, ensure_ascii=False, default=str))
+         "llm": {**llm.summary(), "notes": llm.notes, "problems": llm.problems,
+                 "retry_waited_s": round(retry_waited(), 1)}}, indent=1, ensure_ascii=False, default=str))
     if llm.notes:
         print(f"{len(llm.notes)} pick(s) not read, under the share that holds a send: " + " | ".join(llm.notes),
               file=sys.stderr)

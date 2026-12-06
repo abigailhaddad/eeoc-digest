@@ -712,6 +712,17 @@ def main(argv=None) -> int:
         print(f"no digest JSON at {a.digest_json} (nothing new this week): nothing to send")
         return 0
     d = json.loads(a.digest_json.read_text())
+    if a.mode == "send" and not a.example:
+        # An automatic second run of the workflow, hours after one that sent: stop before the subject call (and its
+        # cost). The edition is the Monday of the digest's newest first_seen, not the clock, so it matches the first
+        # run's. topic_mail.send() would skip it too, but only after the model call.
+        from topic_mail import core
+        week = edition_week(d).isoformat()
+        done = [x for x in core.find_edition(TOPIC, week) if x.get("status") in core.DONE]
+        if done:
+            print(json.dumps({"topic": TOPIC, "action": "skipped: already sent or scheduled before any model call",
+                              "id": done[0].get("id"), "status": done[0].get("status"), "week": week}))
+            return 0
     record_digest(llm, d)
     proof = a.proof or a.digest_json.parent / "proof" / (a.digest_json.stem + ".json")
     audit = json.loads(proof.read_text()) if proof.exists() else None
