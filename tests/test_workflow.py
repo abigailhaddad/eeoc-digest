@@ -60,7 +60,32 @@ def test_files_are_marked_digested_only_after_the_newsletter_step_succeeded_and_
     steps = WF["jobs"]["weekly"]["steps"]
     names = [x.get("name", "") for x in steps]
     mark = next(x for x in steps if "digested" in x.get("name", "") and "Mark" in x["name"])
-    assert mark["if"] == "${{ steps.newsletter.outcome == 'success' }}"
+    assert "steps.newsletter.outcome == 'success'" in mark["if"]
     assert "mark_digested.py" in mark["run"]
     assert names.index(mark["name"]) < names.index("Commit the digest, state and sent edition")
     assert names.index("Newsletter email (Federal Data Stories, topic \"EEOC decisions\")") < names.index(mark["name"])
+
+
+def _marks(example=False, scheduled=False, mode="dry-run", outcome="success"):
+    """Evaluate the mark step's `if:` the way Actions would, for the inputs it uses."""
+    cond = WF_MARK_IF.strip()[3:-2].strip()
+    env = {"steps": type("S", (), {"newsletter": type("N", (), {"outcome": outcome})})(),
+           "inputs": type("I", (), {"example": example, "scheduled": scheduled, "mode": mode})()}
+    py = cond.replace("&&", " and ").replace("||", " or ").replace("!inputs", "not inputs")
+    return eval(py, {}, env)
+
+
+WF_MARK_IF = next(x for x in WF["jobs"]["weekly"]["steps"] if x.get("name", "").startswith("Mark"))["if"]
+
+
+def test_dry_run_and_example_dispatches_never_mark_files_digested():
+    assert not _marks(mode="dry-run")
+    assert not _marks(mode="draft", example=True)
+    assert not _marks(mode="send", example=True)
+    assert not _marks(scheduled=True, example=True)
+    assert not _marks(mode="send", outcome="failure")
+
+
+def test_scheduled_runs_and_real_draft_or_send_dispatches_mark():
+    assert _marks(scheduled=True, mode="dry-run")   # the Worker's dispatch: send-mode gives it the scheduled run's mode
+    assert _marks(mode="draft") and _marks(mode="send")

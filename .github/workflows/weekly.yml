@@ -111,7 +111,9 @@ jobs:
       # The files a digest read are marked digested only after the newsletter step succeeded; a week whose email
       # failed (a Buttondown error, a failed check) is read again by the next run. A held digest lists no files.
       - name: Mark the digest's files digested
-        if: ${{ steps.newsletter.outcome == 'success' }}
+        # Only a real run marks: a scheduled run, or a dispatch with mode draft/send that isn't an example. A dry-run or
+        # example dispatch succeeds without sending anything, and marking then would drop those decisions from the next digest.
+        if: ${{ steps.newsletter.outcome == 'success' && !inputs.example && (inputs.scheduled || inputs.mode == 'draft' || inputs.mode == 'send') }}
         env:
           DIGEST: ${{ inputs.digest }}
         run: python src/mark_digested.py "digests/${DIGEST:-$(date -u +%F)}.json"
