@@ -706,11 +706,10 @@ def main(argv=None) -> int:
     load_env()
     llm = topic_mail.LLMCheck()   # a missing key or a failed call holds a send; one failed pick doesn't
     if not a.digest_json.exists():
-        if a.mode == "send" and llm.problems:   # a quiet week is still a failed run when the key is missing
-            print("NOT SENDING (nothing to send, but): " + " | ".join(llm.problems), file=sys.stderr)
-            return topic_mail.HELD_EXIT
+        # digest.py already checked the collector's freshness before it called the week quiet (and failed the run if
+        # it was stale). A quiet week is still a failed run when the key is missing.
         print(f"no digest JSON at {a.digest_json} (nothing new this week): nothing to send")
-        return 0
+        return topic_mail.quiet_exit(llm.problems if a.mode == "send" else [], "eeoc-digest")
     d = json.loads(a.digest_json.read_text())
     if a.mode == "send" and not a.example:
         # An automatic second run of the workflow, hours after one that sent: stop before the subject call (and its
@@ -756,7 +755,8 @@ def main(argv=None) -> int:
         return topic_mail.HELD_EXIT
     print(json.dumps({"topic": TOPIC, **{x: r.get(x) for x in ("action", "id", "status", "tag_id")}}))
     if a.mode == "send" and not a.example and posts.was_sent(r):
-        p = posts.write_post(ROOT, TOPIC, SLUG, e["week"], e["subject"], e["body"])
+        sj, bd, when = posts.sent_copy(r, e["subject"], e["body"])   # on a rerun, what Buttondown actually sent
+        p = posts.write_post(ROOT, TOPIC, SLUG, e["week"], sj, bd, sent_at=when)
         print(json.dumps({"post": str(p.relative_to(ROOT))}))
     return 0
 

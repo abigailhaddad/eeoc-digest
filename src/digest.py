@@ -8,7 +8,12 @@
   5. One Message Batch (50% price): one read per pick.
   6. Verify every quote against its document and page; compare the model's reading of
      "was discrimination found" with the extracted field.
-  7. Write digests/<date>.md and .json; mark the files digested, unless the send is held (see Failures).
+  7. Write digests/<date>.md and .json. The files it read are listed in the JSON ("mark_digested", empty when the send is
+   held); the workflow marks them digested (src/mark_digested.py) only after the newsletter step succeeded.
+
+A quiet week ("NOTHING NEW") ends through topic_mail.quiet_exit after a freshness check on the collector
+(data.collector_problems): a collector that stopped looks exactly like a week with nothing posted, so with no
+daily listing update from it in 3 days the run fails (exit 3). On a week with new files a stale collector only warns.
 
 Failures (owner's rule, revised 2026-12-05), recorded in one topic_mail.LLMCheck:
 - A model call that failed (a batch result that is errored, expired or canceled; a missing ANTHROPIC_API_KEY) holds
@@ -41,7 +46,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from anthropic.types.message_create_params import MessageCreateParamsNonStreaming  # noqa: E402
 from anthropic.types.messages.batch_create_params import Request  # noqa: E402
-from topic_mail import LLMCheck, retry_waited  # noqa: E402
+from topic_mail import LLMCheck, quiet_exit, retry_waited  # noqa: E402
 
 import data  # noqa: E402
 import pick as picker  # noqa: E402
@@ -215,16 +220,19 @@ def main() -> int:
     batch = data.new_batch(listing, decisions, state)
     args.out_dir.mkdir(parents=True, exist_ok=True)
     out = args.out_dir / f"{today}.md"
+    stale = data.collector_problems()   # before anything can end the run as "quiet"
     if not batch["files"] or not batch["decisions"]:
         if out.exists():   # a rerun the same day must not overwrite that day's real digest
             print(f"{out.name} already exists; leaving it")
-            return 0
+            return quiet_exit(stale, "eeoc-digest")
         note = ("no files were listed since the last digest." if not batch["files"] else
                 f"{len(batch['files'])} files were listed since the last digest but none has extracted fields yet; "
                 "they will be counted once the extraction job reaches them.")
         out.write_text(f"NOTHING NEW: {note}\n", encoding="utf-8")
         print("nothing new:", note)
-        return 0
+        return quiet_exit(stale, "eeoc-digest")
+    for s_ in stale:
+        print(f"WARNING collector may be stale: {s_}", file=sys.stderr)
 
     st = statsmod.summarize(batch["decisions"], decisions, batch["listing_by_url"])
     picks, n_scoring = picker.pick(batch["decisions"], args.k)
@@ -291,6 +299,9 @@ def main() -> int:
     elif args.dry_run:
         return 0
 
+    # a failed call, a cap or past half the picks failing holds the email; the files stay unread so a rerun or next
+    # week's run reads them again (a missing key alone doesn't stop the marking: no pick was sent to the model)
+    held = bool(llm.failures or llm.capped_items or llm.sources_down or llm.items_over_share)
     md = render(today, batch, st, picks, n_scoring, results, unread, cost, args.k)
     out.write_text(md, encoding="utf-8")
     out.with_suffix(".json").write_text(json.dumps(
@@ -302,21 +313,15 @@ def main() -> int:
          "first_seen_max": max(data.day(r["first_seen"]) for r in batch["files"]),
          "n_files": len(batch["files"]), "n_unextracted": len(batch["unextracted"]),
          "n_scoring": n_scoring,
+         # the files this digest covered: marked digested by the workflow once the email step succeeded (not held)
+         "mark_digested": [] if (held or args.no_read or args.no_mark) else sorted({r["url"] for r in batch["decisions"]}),
          "llm": {**llm.summary(), "notes": llm.notes, "problems": llm.problems,
                  "retry_waited_s": round(retry_waited(), 1)}}, indent=1, ensure_ascii=False, default=str))
     if llm.notes:
         print(f"{len(llm.notes)} pick(s) not read, under the share that holds a send: " + " | ".join(llm.notes),
               file=sys.stderr)
-    # a failed call, a cap or past half the picks failing holds the email; the files stay unread so a rerun or next
-    # week's run reads them again (a missing key alone doesn't stop the marking: no pick was sent to the model)
-    held = bool(llm.failures or llm.capped_items or llm.sources_down or llm.items_over_share)
     if held:
         print("not marking files digested: " + "; ".join(llm.problems), file=sys.stderr)
-    elif not (args.no_read or args.no_mark):   # tests and dry runs never mark files digested
-        # only files with extracted fields: the rest are counted once the extraction job reaches them
-        state["digested_urls"] = sorted(set(state["digested_urls"]) | {r["url"] for r in batch["decisions"]})
-        state["last_digest"] = today
-        data.save_state(state, args.state)
     print(f"wrote {out.name}; cost ${cost:.2f}; unread: {len(unread)}; failed calls: {len(llm.failures)}; failed picks: {len(llm.item_failures)}")
     return 0
 
