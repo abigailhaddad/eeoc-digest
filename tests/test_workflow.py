@@ -6,7 +6,7 @@ from pathlib import Path
 import yaml
 
 TM = "abigailhaddad/topic-mail/.github/"
-PIN = "@2ad6892030868f5195101b9b3d39ff373fc0c4ab"
+PIN = "@afb669023da7264360579969c7f1ed7086425790"
 WF = yaml.safe_load((Path(__file__).resolve().parents[1] / ".github" / "workflows" / "weekly.yml").read_text())
 NOTIFY = WF["jobs"]["notify"]
 STEP = next(s for s in WF["jobs"]["weekly"]["steps"] if s.get("id") == "newsletter")
