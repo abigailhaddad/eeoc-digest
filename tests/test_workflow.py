@@ -6,7 +6,7 @@ from pathlib import Path
 import yaml
 
 TM = "abigailhaddad/topic-mail/.github/"
-PIN = "@8d24c394a3452ce4b65a9f5e5da492d1d0c4ae3e"
+PIN = "@15335284bae4b61bf3212f8d4fb349de39259eed"
 WF = yaml.safe_load((Path(__file__).resolve().parents[1] / ".github" / "workflows" / "weekly.yml").read_text())
 NOTIFY = WF["jobs"]["notify"]
 STEP = next(s for s in WF["jobs"]["weekly"]["steps"] if s.get("id") == "newsletter")
@@ -54,3 +54,13 @@ def test_a_scheduled_dispatch_acts_as_the_scheduled_run():
     text = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "weekly.yml").read_text()
     assert text.count("event_name") == 2
     assert "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')" in text
+
+
+def test_files_are_marked_digested_only_after_the_newsletter_step_succeeded_and_before_the_commit():
+    steps = WF["jobs"]["weekly"]["steps"]
+    names = [x.get("name", "") for x in steps]
+    mark = next(x for x in steps if "digested" in x.get("name", "") and "Mark" in x["name"])
+    assert mark["if"] == "${{ steps.newsletter.outcome == 'success' }}"
+    assert "mark_digested.py" in mark["run"]
+    assert names.index(mark["name"]) < names.index("Commit the digest, state and sent edition")
+    assert names.index("Newsletter email (Federal Data Stories, topic \"EEOC decisions\")") < names.index(mark["name"])

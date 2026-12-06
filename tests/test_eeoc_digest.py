@@ -179,6 +179,10 @@ def test_only_extracted_files_are_marked_digested(monkeypatch, tmp_path):
     decisions = [row("a")]                                                         # scores zero: no model call is needed
     decisions[0]["url"] = "https://x/a.pdf"
     assert _run_main(monkeypatch, tmp_path, _listing("a", "b"), decisions) == 0
+    assert not (tmp_path / "state" / "digested.json").exists()                     # the run itself marks nothing
+    from datetime import date
+    out = tmp_path / "digests" / f"{date.today().isoformat()}.json"
+    assert data.mark_digested(out, tmp_path / "state" / "digested.json") == 1      # the workflow's step, after the email
     state = json.loads((tmp_path / "state" / "digested.json").read_text())
     assert state["digested_urls"] == ["https://x/a.pdf"]                           # b waits for extraction
 
@@ -295,6 +299,8 @@ def _read_run(monkeypatch, tmp_path, client, text_of, names=("a", "b")):
     assert _run_main(monkeypatch, tmp_path, _listing(*names), decisions) == 0
     out = tmp_path / "digests" / f"{date.today().isoformat()}.json"
     state = tmp_path / "state" / "digested.json"
+    assert not state.exists()   # digest.py itself never marks: the workflow does, after the newsletter step succeeded
+    data.mark_digested(out, state)   # what that workflow step runs; a held digest lists no files, so nothing is written
     return json.loads(out.read_text()), (json.loads(state.read_text()) if state.exists() else None)
 
 
@@ -400,3 +406,64 @@ def test_audit_does_not_append_its_line_twice_on_a_second_run(monkeypatch, tmp_p
         monkeypatch.setattr("sys.argv", ["audit.py", str(d), "--append-to", str(md)])
         assert audit.main() == 0
     assert md.read_text().count("Proof:") == 1
+
+
+# ---- silent failures (2026-12-05): a stalled collector, quiet weeks, marking after the email ----
+
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+NOW = datetime(2026, 12, 7, 11, tzinfo=timezone.utc)
+
+
+def _commits(*pairs):
+    return lambda: [{"title": t, "date": d} for t, d in pairs]
+
+
+def test_collector_with_a_listing_update_in_the_last_days_is_fresh():
+    ok = _commits(("Update listing 2026-12-06: 0 new rows", "2026-12-06T19:00:00.000Z"))
+    assert data.collector_problems(NOW, fetch=ok) == []
+
+
+def test_a_recrawl_commit_also_counts_as_the_collector_running():
+    ok = _commits(("Add extracted fields for 1 files", "2026-12-06T19:00:00.000Z"),
+                  ("Recrawl progress: page 500", "2026-12-06T10:00:00.000Z"))
+    assert data.collector_problems(NOW, fetch=ok) == []
+
+
+def test_collector_with_no_listing_update_for_days_is_stalled_even_if_other_commits_are_new():
+    stale = _commits(("Add extracted fields for 1 files", "2026-12-06T19:00:00.000Z"),
+                     ("Update listing 2026-12-01: 0 new rows", "2026-12-01T19:00:00.000Z"))
+    p = data.collector_problems(NOW, fetch=stale)
+    assert len(p) == 1 and "stalled" in p[0] and "5 days" in p[0]
+
+
+def test_no_listing_commit_at_all_and_an_unreachable_api_are_problems_not_fresh():
+    assert data.collector_problems(NOW, fetch=_commits(("Add data/files-1.parquet", "2026-12-06T19:00:00.000Z")))
+
+    def down():
+        raise OSError("HF unreachable")
+    assert "couldn't check" in data.collector_problems(NOW, fetch=down)[0]
+
+
+def test_quiet_week_with_a_stalled_collector_fails_instead_of_returning_green(monkeypatch, tmp_path):
+    monkeypatch.setattr(data, "collector_problems", lambda *a, **k: ["the collector's last listing update was long ago"])
+    assert _run_main(monkeypatch, tmp_path, _listing("a"), []) == 3                # nothing extracted: a quiet week
+    monkeypatch.setattr(data, "collector_problems", lambda *a, **k: [])
+    assert _run_main(monkeypatch, tmp_path / "ok", _listing("a"), []) == 0         # same week, collector healthy
+
+
+def test_same_day_rerun_of_a_quiet_week_still_checks_the_collector(monkeypatch, tmp_path):
+    assert _run_main(monkeypatch, tmp_path, _listing("a"), []) == 0                # writes NOTHING NEW
+    monkeypatch.setattr(data, "collector_problems", lambda *a, **k: ["stalled"])
+    assert _run_main(monkeypatch, tmp_path, _listing("a"), []) == 3                # the existing file doesn't skip the check
+
+
+def test_mark_digested_is_idempotent_and_a_held_digest_marks_nothing(tmp_path):
+    f, state = tmp_path / "2026-12-07.json", tmp_path / "state" / "digested.json"
+    f.write_text(json.dumps({"mark_digested": ["https://x/b.pdf", "https://x/a.pdf"]}))
+    assert data.mark_digested(f, state) == 2 and data.mark_digested(f, state) == 2
+    s = json.loads(state.read_text())
+    assert s["digested_urls"] == ["https://x/a.pdf", "https://x/b.pdf"] and s["last_digest"] == "2026-12-07"
+    f.write_text(json.dumps({"mark_digested": []}))
+    assert data.mark_digested(f, state) == 0 and data.mark_digested(tmp_path / "none.json", state) == 0
+    assert json.loads(state.read_text()) == s
