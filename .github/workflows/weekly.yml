@@ -1,4 +1,7 @@
 name: Weekly EEOC decisions digest
+# '[scheduled]' marks the run that counts as the scheduled one (the newsletter-cron Worker's dispatch, scheduled: true): the Worker's watchdog and topic-mail's missed-runs check count only marked runs, so a
+# manual test run doesn't hide a missed scheduled run.
+run-name: ${{ inputs.scheduled && format('{0} [scheduled]', github.workflow) || github.workflow }}
 
 # Mondays 7:00 AM Eastern: find the decisions posted since last week, count them,
 # read the top few with Claude Opus 5.5 (Message Batches, half price, spending limit $5 per run: an estimate or
