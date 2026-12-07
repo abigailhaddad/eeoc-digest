@@ -701,3 +701,46 @@ def test_footer_names_claude_only_when_a_claude_call_worked():
     assert e["claude_used"] is False and "Claude" not in e["body"] and e["problems"] == []
     e = N.build(d, a, lambda url: TEXT, fake_call(["Cook's claim, decision modified"]))   # the subject call worked
     assert e["claude_used"] is True and e["body"].rstrip().endswith(FOOTER) and e["problems"] == []
+
+
+def thin_row(url=URL, **kw):
+    return {"url": url, "agency": "Department of Homeland Security", "numbers": "2023002531",
+            "decision_date": "2024-01-02", "discrimination_found": False, "commission_changed_result": False,
+            "complainant_got_relief": False, "disagreement": "", "fields": ["basis_reprisal", "basis_race"],
+            "telework": False, **kw}
+
+
+def test_one_decision_week_is_singular_and_links_it():
+    d, a = week()
+    d["pick_rows"], d["results"], d["n_scoring"], d["other_rows"] = [], {}, 0, [thin_row()]
+    d["stats"]["n"], d["stats"]["outcomes"] = 1, []
+    d["other_rows"][0]["fields"] += ["issue_non_selection_or_promotion"]
+    d["other_rows"][0]["telework"] = True
+    e = N.build(d, a, lambda url: TEXT)
+    assert "Issues:" not in e["body"] and "Telework" not in e["body"]
+    assert e["problems"] == []
+    assert e["body"].startswith("EEOC posted one federal-sector appeals decision this week.")
+    assert "decisions this week" not in e["body"] and "## " not in e["body"]
+    assert bullet_line(e).startswith("- **Department of Homeland Security**, decided Jan 2, 2024: Bases alleged include "
+                                     "reprisal and race. The Commission did not change the result under review. ")
+    assert "2025003782%20DEC.pdf" in bullet_line(e)
+    assert e["subject"] == "EEOC decisions" and e["body"].rstrip().endswith(FOOTER_NO_CLAUDE)
+
+
+def test_thin_week_with_a_pick_lists_the_rest_under_a_heading():
+    d, a = week()
+    d["other_rows"] = [thin_row("https://www.eeoc.gov/other.pdf")]
+    d["stats"]["n"] = 2
+    e = N.build(d, a, lambda url: TEXT)
+    assert e["problems"] == []
+    before, after = e["body"].split("## Other decisions posted")
+    assert ABOUT in before and "https://www.eeoc.gov/other.pdf" in after
+
+
+def test_other_rows_only_in_a_thin_week():
+    import digest
+    rows = [{"url": f"u{i}", "decision_date": "2024-01-01"} for i in range(9)]
+    batch = {"decisions": rows, "listing_by_url": {}}
+    assert digest.other_rows(batch, [], {}, 8) == []
+    batch["decisions"] = rows[:8]
+    assert {r["url"] for r in digest.other_rows(batch, rows[:1], {}, 8)} == {f"u{i}" for i in range(1, 8)}

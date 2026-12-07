@@ -201,6 +201,16 @@ def pick_row(row: dict, batch: dict, results: dict) -> dict:
             "disagreement": disagreement(row, res["reading"]) if res else ""}
 
 
+def other_rows(batch: dict, picks: list[dict], results: dict, k: int) -> list[dict]:
+    """In a thin week (at most k decisions in all), every decision that wasn't picked, so the email can list it with
+    a link; nothing in a bigger week. Newest decision first."""
+    if len(batch["decisions"]) > k:
+        return []
+    picked = {p["url"] for p in picks}
+    rows = [pick_row(r, batch, results) for r in batch["decisions"] if r["url"] not in picked]
+    return sorted(rows, key=lambda r: (r["decision_date"], r["url"]), reverse=True)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--k", type=int, default=read.CONFIG["decisions_read_per_week"], help="most decisions to read in full")
@@ -309,6 +319,7 @@ def main() -> int:
          "stats": st, "picks": [p["url"] for p in picks],
          # what the newsletter (newsletter.py) needs about each pick, so it never re-reads the dataset
          "pick_rows": [pick_row(p, batch, results) for p in picks],
+         "other_rows": other_rows(batch, picks, results, args.k),
          "first_seen_min": min(data.day(r["first_seen"]) for r in batch["files"]),
          "first_seen_max": max(data.day(r["first_seen"]) for r in batch["files"]),
          "n_files": len(batch["files"]), "n_unextracted": len(batch["unextracted"]),
