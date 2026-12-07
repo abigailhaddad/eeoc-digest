@@ -1,0 +1,107 @@
+{
+ "results": {},
+ "unread": {},
+ "cost_usd": 0.0,
+ "stats": {
+  "n": 1,
+  "n_all": 5745,
+  "agencies": [
+   [
+    "Department of Homeland Security",
+    1
+   ]
+  ],
+  "n_agencies": 1,
+  "bases": [
+   [
+    "disability",
+    0
+   ],
+   [
+    "reprisal",
+    1
+   ],
+   [
+    "race",
+    1
+   ],
+   [
+    "sex",
+    0
+   ],
+   [
+    "age",
+    1
+   ]
+  ],
+  "outcomes": [
+   [
+    "a finding of discrimination",
+    0,
+    187
+   ],
+   [
+    "the Commission changed the result under review",
+    0,
+    394
+   ],
+   [
+    "the complainant got relief",
+    0,
+    517
+   ]
+  ],
+  "telework": 0,
+  "telework_all": 535,
+  "bases_all": [
+   [
+    "disability",
+    2253
+   ],
+   [
+    "reprisal",
+    3282
+   ],
+   [
+    "race",
+    2142
+   ],
+   [
+    "sex",
+    1852
+   ],
+   [
+    "age",
+    1503
+   ]
+  ],
+  "lag_median": 849,
+  "lag_over_year": 1,
+  "lag_known": 1
+ },
+ "picks": [],
+ "pick_rows": [],
+ "first_seen_min": "2026-12-03",
+ "first_seen_max": "2026-12-03",
+ "n_files": 1,
+ "n_unextracted": 0,
+ "n_scoring": 0,
+ "mark_digested": [
+  "https://www.eeoc.gov/sites/default/files/decisions/2026_12_02/2023002531%20DEC.pdf"
+ ],
+ "llm": {
+  "calls": 0,
+  "failed": 0,
+  "missing_key": false,
+  "failures": [],
+  "capped": 0,
+  "capped_items": [],
+  "items": 0,
+  "item_failures": [],
+  "items_over_share": false,
+  "sources_down": [],
+  "notes": [],
+  "problems": [],
+  "retry_waited_s": 0.0
+ }
+}
