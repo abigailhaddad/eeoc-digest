@@ -107,6 +107,11 @@ text:
     not_changed: "Commission leaves result in place in {agency} case"
     agency_prefixes: ["Department of the ", "Department of ", "United States "]
   lead: "EEOC posted {n} federal-sector appeals decisions {when}."
+  lead_one: "EEOC posted one federal-sector appeals decision {when}."
+  lead_picks_one: " It is below: according to fields extracted from it, the Commission found discrimination, changed the result under review, or gave the complainant relief."
+  lead_no_picks_one: " According to fields extracted from it, the Commission did not find discrimination, change the result under review, or give the complainant relief."
+  # over the unpicked decisions in a thin week, only when picked ones come before them
+  others_heading: "## Other decisions posted"
   lead_this_week: this week
   lead_since_last: since the last edition
   lead_picks: " Below are the ones where the Commission found discrimination, changed the result under review, or gave the complainant relief, according to fields extracted from each decision."

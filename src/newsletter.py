@@ -5,7 +5,8 @@
 Every word of the email is in config/eeoc.yaml (text:), apart from the footer line, which is topic-mail's. Reads the
 digest JSON (digest.py) and the audit JSON (audit.py, digests/proof/<date>.json) and writes a short email: a lead
 with at most one number, one bullet per picked decision (agency, date, one line on what the case was about, the
-outcome sentence(s), a link to the decision), an "Unusual this week" list only when a rate is far from the all-decisions rate, and one footer
+outcome sentence(s), a link to the decision), in a thin week (at most decisions_read_per_week decisions) the same
+for every other decision with the bases alleged from extracted fields only, an "Unusual this week" list only when a rate is far from the all-decisions rate, and one footer
 line (topic-mail's footer()). No quotes.
 
 The outcome (fixed wording, from fields only): what the Commission did (affirmed, reversed, modified, remanded,
@@ -575,8 +576,12 @@ def lead(d: dict, week: dt.date) -> str:
     when = T["lead_this_week"] if d["first_seen_min"] >= week.isoformat() else T["lead_since_last"]
     picks = d.get("pick_rows") or []
     capped = d.get("n_scoring", 0) > len(picks)   # say so up front when the cap left some out
-    tail = (T["lead_picks_capped"] if capped else T["lead_picks"]) if picks else T["lead_no_picks"]
-    return T["lead"].format(n=st["n"], when=when) + tail
+    one = st["n"] == 1
+    if picks:
+        tail = T["lead_picks_one"] if one else T["lead_picks_capped"] if capped else T["lead_picks"]
+    else:
+        tail = T["lead_no_picks_one"] if one else T["lead_no_picks"]
+    return (T["lead_one"] if one else T["lead"]).format(n=st["n"], when=when) + tail
 
 
 def style_problems(subj: str, body: str, claude_used: bool, quotes_used: bool, top_text: str = "") -> list[str]:
@@ -637,6 +642,19 @@ def build(d: dict, audit: dict | None, text_of, call_fn=None, llm=None) -> dict:
     extra = d.get("n_scoring", 0) - len(d.get("pick_rows", []))
     if extra > 0:
         lines += ["", (T["more_one"] if extra == 1 else T["more_many"]).format(n=extra, cap=len(d["pick_rows"]))]
+    # a thin week: the decisions that weren't picked, from fields only (no decision text, no model)
+    others = d.get("other_rows") or []
+    if others:
+        if d.get("pick_rows"):
+            lines += ["", T["others_heading"], ""]
+        for row in others:
+            # bases only: nobody read this one, and the issue flags can mislabel it (2026-12-07: a reservist's
+            # non-reappointment, No. 2023002531, flagged as non-selection for a job or promotion)
+            bases = [k for k in row.get("fields") or [] if k.startswith("basis_")]
+            b, log = bullet({**row, "fields": bases, "telework": False}, None, None, None)
+            log["held_back"] = []   # not read on purpose: nothing was held back
+            lines += b
+            logs.append(log)
     unusual = notable(d["stats"])
     if unusual:
         lines += ["", T["unusual_heading"], ""] + unusual
